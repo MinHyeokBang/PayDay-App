@@ -209,11 +209,26 @@ async function addItem(kind, name, isCustom) {
   S.items.push(data); render();
   const inp = document.querySelector(`[data-amt="${data.id}"]`); if (inp) inp.focus();
 }
-async function setAmount(id, v) {
-  const it = S.items.find((x) => x.id === id); if (!it || it.amount === v) return;
-  const old = it.amount; it.amount = v; render();
+/* 저장 상태 표시: 금액은 입력을 멈추거나 칸을 벗어나면 자동 저장 */
+let saveN = 0;
+function saveState(st) {
+  S.save = st; if (st === 'saved') S.savedAt = new Date();
+  const el = document.getElementById('savest'); if (el) { el.className = 'savest ' + st; el.textContent = saveText(); }
+}
+function saveText() {
+  if (S.save === 'saving') return '저장 중…';
+  if (S.save === 'error') return '저장하지 못했어요. 인터넷 연결을 확인해 주세요';
+  if (S.save === 'saved' && S.savedAt) return `✓ 자동 저장됨 · ${pad(S.savedAt.getHours())}:${pad(S.savedAt.getMinutes())}`;
+  return '✓ 입력한 내용은 자동으로 저장돼요';
+}
+async function setAmount(id, v, quiet) {
+  const it = S.items.find((x) => x.id === id); if (!it) return;
+  if (Number(it.amount) === v) { if (!quiet) render(); return; }
+  const old = it.amount; it.amount = v; if (!quiet) render();
+  const n = ++saveN; saveState('saving');
   const { error } = await sb.from('budget_items').update({ amount: v }).eq('id', id);
-  if (error) { it.amount = old; render(); toast(fail(error)); }
+  if (error) { it.amount = old; if (!quiet) render(); saveState('error'); toast(fail(error)); return; }
+  if (n === saveN) saveState('saved');
 }
 async function delItem(id) {
   const i = S.items.findIndex((x) => x.id === id); if (i < 0) return;
@@ -247,7 +262,7 @@ function vMain() {
 }
 function vSoon() {
   const name = TABS.find((t) => t[0] === S.tab)[1];
-  return `<div class="soon"><b>${name} 탭은 다음 단계에서 만들어요</b>먼저 예산안을 채워 두면 여기서 바로 이어서 쓸 수 있어요.</div>`;
+  return `<div class="soon"><b>${name} 탭은 아직 만드는 중이에요</b>지금 버전에서는 예산안 탭만 쓸 수 있어요.<br>작성한 예산안은 이미 저장되어 있고, ${name} 탭이 완성되면 그대로 이어서 쓸 수 있어요.</div>`;
 }
 
 function sumKind(k) { return S.items.filter((x) => x.kind === k).reduce((a, x) => a + Number(x.amount) + Number(x.carry_in || 0), 0); }
@@ -271,7 +286,8 @@ function vSummary() {
       <div class="kv"><span><i style="background:var(--c-variable)"></i>변동지출</span><span class="num">${won(va)}</span></div>
       <div class="kv"><span><i style="background:var(--c-saving)"></i>저축/투자</span><span class="num">${won(sv)}</span></div>
       <div class="kv big"><span>남는 돈</span><span class="num ${left < 0 ? 'neg' : ''}">${left < 0 ? '−' : ''}${won(Math.abs(left))}</span></div>
-    </div></section>`;
+    </div></section>
+    <p id="savest" class="savest ${S.save || ''}" role="status">${saveText()}</p>`;
 }
 function vBudget() {
   const kind = S.btab === 'income' ? 'income' : S.ksub;
@@ -295,7 +311,7 @@ function vBudget() {
     <div class="chips">${left.map((p) => `<button type="button" data-add="${esc(p)}">+ ${esc(p)}</button>`).join('')}
       ${K.custom ? `<button type="button" class="custom" id="addc" ${customN >= CUSTOM_MAX ? 'disabled' : ''}>+ 기타(직접입력)</button>` : ''}
       ${!left.length && !K.custom ? '<span class="note">모든 항목을 추가했어요.</span>' : ''}</div>
-    <p class="note">금액은 이번 기간 예산이에요. 다음 기간에는 그대로 가져오거나 새로 쓸 수 있어요.</p>`;
+    <p class="note">따로 저장 버튼은 없어요. 금액을 입력하면 자동으로 저장되고, 다음 기간에는 그대로 가져오거나 새로 쓸 수 있어요.</p>`;
 }
 function customSheet(kind) {
   openSheet(`<h3>${KINDS[kind].label} 기타 항목 추가</h3>
@@ -350,10 +366,17 @@ document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.id === 'cd') { const n = $('#cdp'); if (n) n.textContent = cycleText(+t.value); }
   if (t.dataset && t.dataset.amt) {
+    clearTimeout(typing[t.dataset.amt]);
     const v = parseAmt(t.value);
     if (Number.isNaN(v)) { toast('금액은 숫자로 적어 주세요'); t.value = ''; return; }
     setAmount(t.dataset.amt, v);
   }
+});
+const typing = {};
+document.addEventListener('input', (e) => {
+  const t = e.target; if (!(t.dataset && t.dataset.amt)) return;
+  clearTimeout(typing[t.dataset.amt]);
+  typing[t.dataset.amt] = setTimeout(() => { const v = parseAmt(t.value); if (!Number.isNaN(v)) setAmount(t.dataset.amt, v, true); }, 900);
 });
 document.addEventListener('focusin', (e) => { const t = e.target; if (t.dataset && t.dataset.amt) { t.value = String(t.value).replace(/,/g, ''); t.select(); } });
 document.addEventListener('keydown', (e) => { const t = e.target; if (e.key === 'Enter' && t.dataset && t.dataset.amt) t.blur(); });

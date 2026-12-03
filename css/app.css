@@ -49,6 +49,7 @@ h2 em{font-style:normal;font-weight:400;font-size:13px;color:var(--mute)}
 .kv i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px}
 .kv.big{font-size:16px;font-weight:600;border-top:1px solid var(--line);margin-top:4px;padding-top:7px}
 .neg{color:var(--bad)}
+.savest{font-size:13px;color:var(--ok);margin:0 0 12px;min-height:20px}.savest.saving{color:var(--mute)}.savest.error{color:var(--bad)}
 /* lists */
 .list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card)}
 .it{display:grid;grid-template-columns:minmax(0,1fr) 132px 40px;gap:8px;align-items:center;padding:8px 10px 8px 14px;border-top:1px solid var(--line)}
