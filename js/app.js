@@ -39,7 +39,7 @@ export function periodFor(date, cd) {
 }
 
 /* ---------- 상태 ---------- */
-const S = { session: null, profile: null, period: null, items: [], view: 'boot', tab: 'budget', btab: 'expense', ksub: 'fixed', authMode: 'login', busy: false };
+const S = { session: null, profile: null, period: null, periods: [], cur: null, items: [], tx: [], xtab: 'cal', day: null, view: 'boot', tab: 'budget', btab: 'expense', ksub: 'fixed', authMode: 'login', busy: false };
 
 /* ---------- 공통 UI ---------- */
 let undoFn = null;
@@ -166,13 +166,34 @@ async function loadItems() {
   if (error) throw error;
   S.items = data || [];
 }
+async function loadTx() {
+  const { data, error } = await sb.from('transactions').select('*').eq('period_id', S.period.id).order('date');
+  if (error) throw error;
+  S.tx = data || [];
+}
+async function loadPeriods() {
+  const { data, error } = await sb.from('periods').select('*').order('start_date');
+  if (error) throw error;
+  S.periods = data || [];
+}
+/** 기간 열기: 예산안 항목과 수입·지출 기록을 함께 불러옴 */
+async function openPeriod(p) {
+  S.period = p; S.day = null;
+  await Promise.all([loadItems(), loadTx()]);
+}
 async function loadPeriod() {
   try {
-    S.period = await ensurePeriod(new Date());
-    await loadItems();
+    S.cur = await ensurePeriod(new Date());
+    await loadPeriods();
+    await openPeriod(S.cur);
     S.view = 'main'; render();
     if (!S.items.length) await offerCopy();
   } catch (e) { S.view = 'error'; S.err = fail(e); render(); }
+}
+async function goPeriod(step) {
+  const i = S.periods.findIndex((x) => x.id === S.period.id), p = S.periods[i + step];
+  if (!p) return;
+  try { await openPeriod(p); render(); window.scrollTo(0, 0); } catch (e) { toast(fail(e)); }
 }
 
 /** 새 기간에 예산안이 비어 있으면: 지난 예산안 그대로 / 새로 작성 */
@@ -253,9 +274,12 @@ const TABS = [
 ];
 function vMain() {
   const s = parseYmd(S.period.start_date), e = parseYmd(S.period.end_date);
-  const body = S.tab === 'budget' ? vBudget() : vSoon();
+  const body = S.tab === 'budget' ? vBudget() : S.tab === 'income' ? vIncome() : S.tab === 'expense' ? vExpense() : vSoon();
+  const i = S.periods.findIndex((x) => x.id === S.period.id), past = S.period.id !== (S.cur && S.cur.id);
   return `<div class="wrap">
-    <header class="top"><h1>${esc(S.profile.nickname)}님의 예산<small>${md(s)} ~ ${md(e)}</small></h1>
+    <header class="top"><button class="ib" type="button" id="pprev" aria-label="이전 기간" ${i <= 0 ? 'disabled' : ''}>‹</button>
+      <h1>${esc(S.profile.nickname)}님의 ${past ? '지난 ' : ''}예산<small>${md(s)} ~ ${md(e)}</small></h1>
+      <button class="ib" type="button" id="pnext" aria-label="다음 기간" ${i >= S.periods.length - 1 ? 'disabled' : ''}>›</button>
       <button class="ib" id="gear" type="button" aria-label="설정">⚙</button></header>
     <main>${body}</main></div>
     <nav class="tabs"><div>${TABS.map(([k, l, p]) => `<button type="button" data-tab="${k}" aria-current="${S.tab === k ? 'page' : 'false'}"><svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>${l}</button>`).join('')}</div></nav>`;
@@ -327,6 +351,155 @@ function customSheet(kind) {
     };
   });
 }
+/* ---------- 2단계: 수입 · 지출 ---------- */
+const itemOf = (id) => S.items.find((x) => x.id === id);
+const budgetOf = (x) => Number(x.amount) + Number(x.carry_in || 0);
+const usedOf = (id) => S.tx.filter((t) => t.item_id === id).reduce((a, t) => a + Number(t.amount), 0);
+const shortWon = (n) => (n >= 10000 ? `${Math.round(n / 1000) / 10}`.replace(/\.0$/, '') + '만' : won(n));
+const DOW = '일월화수목금토';
+/** 사용률 단계: ~60% 여유, 60~80% 주의, 80~100% 위험, 100% 이상 초과 */
+function tier(used, budget) {
+  if (!budget) return used > 0 ? ['over', '초과'] : ['none', ''];
+  const r = used / budget;
+  return r < 0.6 ? ['ok', '여유'] : r < 0.8 ? ['warn', '주의'] : r < 1 ? ['risk', '위험'] : ['over', '초과'];
+}
+function periodDays() {
+  const out = []; const s = parseYmd(S.period.start_date), e = parseYmd(S.period.end_date);
+  for (const d = new Date(s); d <= e; d.setDate(d.getDate() + 1)) out.push(new Date(d));
+  return out;
+}
+function defaultDay() {
+  const t = ymd(new Date());
+  return t >= S.period.start_date && t <= S.period.end_date ? t : S.period.start_date;
+}
+function txRow(t) {
+  const it = itemOf(t.item_id), d = parseYmd(t.date);
+  return `<button class="tx" type="button" data-tx="${esc(t.id)}">
+    <span class="nm">${esc(it ? it.name : '삭제된 항목')}<small>${S.tab === 'income' ? `${d.getMonth() + 1}/${d.getDate()} · ` : ''}${esc(t.memo || (it ? KINDS[it.kind].label : ''))}</small></span>
+    <span class="num">${t.type === 'income' ? '+' : '−'}${won(t.amount)}</span></button>`;
+}
+
+function vIncome() {
+  const items = S.items.filter((x) => x.kind === 'income');
+  const plan = items.reduce((a, x) => a + budgetOf(x), 0);
+  const got = S.tx.filter((t) => t.type === 'income').reduce((a, t) => a + Number(t.amount), 0);
+  const list = S.tx.filter((t) => t.type === 'income').slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+  if (!items.length) return `<div class="soon"><b>수입 항목이 없어요</b>예산안 탭 → 수입에서 급여 같은 항목을 먼저 추가해 주세요.</div>`;
+  return `<section class="hero"><div class="lbl">이번 기간 받은 수입</div>
+    <div class="big num">${won(got)}<span> 원</span></div>
+    <div class="lbl">예상 ${won(plan)}원 ${plan ? `· ${Math.round(got / plan * 100)}%` : ''}</div>
+    <div class="bar"><i style="width:${plan ? Math.min(100, got / plan * 100) : 0}%;background:var(--c-income)"></i></div></section>
+    <h2>항목별 수입<em>누르면 기록해요</em></h2>
+    <div class="list">${items.map((x) => { const u = usedOf(x.id); return `<button class="row" type="button" data-addtx="${esc(x.id)}">
+      <span class="nm">${esc(x.name)}<small>예상 ${won(budgetOf(x))}원</small></span>
+      <span class="num">${won(u)}</span><span class="plus" aria-hidden="true">＋</span></button>`; }).join('')}</div>
+    <h2>받은 기록<em>${list.length}건</em></h2>
+    <div class="list">${list.length ? list.map(txRow).join('') : '<div class="empty">아직 기록이 없어요. 위 항목을 눌러 받은 금액을 적어 주세요.</div>'}</div>
+    <p class="note">지난 기간 기록도 위쪽 ‹ 버튼으로 이동해서 고칠 수 있어요.</p>`;
+}
+
+function vExpense() {
+  return `<div class="seg" role="group" aria-label="지출 보기" style="margin-top:14px">
+    <button type="button" data-xtab="cal" aria-pressed="${S.xtab === 'cal'}">달력</button>
+    <button type="button" data-xtab="stat" aria-pressed="${S.xtab === 'stat'}">현황</button></div>
+    ${S.xtab === 'cal' ? vCalendar() : vStatus()}`;
+}
+function vCalendar() {
+  const days = periodDays(), today = ymd(new Date()); S.day = S.day || defaultDay();
+  const byDay = {}; for (const t of S.tx) if (t.type === 'expense') byDay[t.date] = (byDay[t.date] || 0) + Number(t.amount);
+  const lead = days[0].getDay();
+  const cells = Array.from({ length: lead }, () => '<span></span>').concat(days.map((d, i) => {
+    const k = ymd(d), v = byDay[k] || 0, lab = (i === 0 || d.getDate() === 1) ? `${d.getMonth() + 1}/${d.getDate()}` : d.getDate();
+    return `<button type="button" class="day${k === S.day ? ' sel' : ''}${k === today ? ' today' : ''}${d.getDay() === 0 ? ' sun' : ''}" data-day="${k}" aria-label="${d.getMonth() + 1}월 ${d.getDate()}일 지출 ${won(v)}원">
+      <b>${lab}</b>${v ? `<i class="num">${shortWon(v)}</i>` : ''}</button>`;
+  })).join('');
+  const sel = parseYmd(S.day), list = S.tx.filter((t) => t.type === 'expense' && t.date === S.day);
+  const sum = list.reduce((a, t) => a + Number(t.amount), 0);
+  const tot = Object.values(byDay).reduce((a, b) => a + b, 0);
+  return `<p class="note" style="text-align:right">이번 기간 지출 <b class="num" style="color:var(--ink)">${won(tot)}원</b></p>
+    <div class="cal"><div class="dow">${[...DOW].map((x) => `<span>${x}</span>`).join('')}</div><div class="grid">${cells}</div></div>
+    <h2>${sel.getMonth() + 1}월 ${sel.getDate()}일 ${DOW[sel.getDay()]}요일<em>${won(sum)}원</em></h2>
+    <div class="list">${list.length ? list.map(txRow).join('') : '<div class="empty">이날 지출이 없어요.</div>'}</div>
+    <button class="btn pri" type="button" id="addexp" style="margin-top:12px">+ 이날 지출 추가</button>`;
+}
+function vStatus() {
+  const exp = S.items.filter((x) => x.kind === 'fixed' || x.kind === 'variable');
+  const B = exp.reduce((a, x) => a + budgetOf(x), 0), U = exp.reduce((a, x) => a + usedOf(x.id), 0);
+  const [tc, tl] = tier(U, B), left = B - U;
+  const e = parseYmd(S.period.end_date), t = new Date(); t.setHours(0, 0, 0, 0);
+  const inP = ymd(t) >= S.period.start_date && ymd(t) <= S.period.end_date, dl = inP ? Math.round((e - t) / 864e5) + 1 : 0;
+  const row = (x) => {
+    const b = budgetOf(x), u = usedOf(x.id), sav = x.kind === 'saving';
+    const [c, l] = sav ? ['save', b ? `${Math.round(u / b * 100)}%` : ''] : tier(u, b);
+    return `<div class="st"><span class="nm">${esc(x.name)}${l ? `<em class="pill t-${c}">${l}</em>` : ''}</span>
+      <span class="num">${won(u)}<small> / ${won(b)}${Number(x.carry_in) > 0 ? ` (이월 ${won(x.carry_in)} 포함)` : ''}</small></span>
+      <span class="bar sm"><i class="t-${c}" style="width:${b ? Math.min(100, u / b * 100) : (u ? 100 : 0)}%"></i></span></div>`;
+  };
+  const grp = (k) => { const xs = S.items.filter((x) => x.kind === k); return xs.length ? `<h2>${KINDS[k].label}<em>${won(xs.reduce((a, x) => a + usedOf(x.id), 0))} / ${won(xs.reduce((a, x) => a + budgetOf(x), 0))}</em></h2><div class="list">${xs.map(row).join('')}</div>` : ''; };
+  if (!S.items.some((x) => x.kind !== 'income')) return `<div class="soon"><b>지출 예산이 없어요</b>예산안 탭에서 지출 항목을 먼저 추가해 주세요.</div>`;
+  return `<section class="hero"><div class="lbl">쓸 수 있는 돈 (고정+변동)</div>
+    <div class="big num ${left < 0 ? 'neg' : ''}">${left < 0 ? '−' : ''}${won(Math.abs(left))}<span> 원</span></div>
+    <div class="lbl">${won(U)} / ${won(B)}원 ${tl ? `<em class="pill t-${tc}">${tl}</em>` : ''}${dl ? ` · ${dl}일 남음, 하루 약 ${won(Math.max(0, left) / dl)}원` : ''}</div>
+    <div class="bar"><i class="t-${tc}" style="width:${B ? Math.min(100, U / B * 100) : 0}%"></i></div></section>
+    <div class="legend"><span><i class="t-ok"></i>여유 ~60%</span><span><i class="t-warn"></i>주의 60~80%</span><span><i class="t-risk"></i>위험 80~100%</span><span><i class="t-over"></i>초과 100%~</span></div>
+    ${grp('fixed')}${grp('variable')}${grp('saving')}
+    <p class="note">저축/투자는 목표 대비 납입률이에요.</p>`;
+}
+
+/** 수입·지출 기록 추가/수정 시트 */
+function txSheet({ type, itemId = null, date = null, tx = null }) {
+  const kinds = type === 'income' ? ['income'] : ['fixed', 'variable', 'saving'];
+  let pick = tx ? tx.item_id : itemId;
+  const d0 = tx ? tx.date : (date || defaultDay());
+  const chips = kinds.map((k) => { const xs = S.items.filter((x) => x.kind === k); return xs.length ? `<div class="fl" style="margin:8px 0"><label>${KINDS[k].label}</label><div class="chips pick">${xs.map((x) => `<button type="button" data-pick="${esc(x.id)}" aria-pressed="${x.id === pick}">${esc(x.name)}</button>`).join('')}</div></div>` : ''; }).join('');
+  if (!chips) { toast(`예산안에 ${type === 'income' ? '수입' : '지출'} 항목을 먼저 추가해 주세요`); return; }
+  openSheet(`<h3>${tx ? '기록 고치기' : type === 'income' ? '수입 기록' : '지출 기록'}</h3>
+    <form id="txf" novalidate>
+      <div class="fl"><label for="tamt">금액 (12000+4500처럼 더해서 적어도 돼요)</label><input class="f amt num" id="tamt" inputmode="numeric" autocomplete="off" value="${tx ? won(tx.amount) : ''}" placeholder="0"></div>
+      ${chips}
+      <div class="fl"><label for="tdate">날짜</label><input class="f" type="date" id="tdate" value="${d0}" min="${S.period.start_date}" max="${S.period.end_date}"></div>
+      <div class="fl"><label for="tmemo">메모</label><input class="f" id="tmemo" maxlength="100" value="${esc(tx ? tx.memo || '' : '')}" placeholder="${type === 'income' ? '예: 12월 급여' : '예: 점심, 다이소'}"></div>
+      <div class="err" id="terr" role="alert"></div>
+      <div class="btns"><button class="btn pri" type="submit" id="tsave">${tx ? '고치기' : '저장'}</button>${tx ? '<button class="btn dan" type="button" id="tdel">삭제</button>' : ''}</div>
+    </form>`, (r) => {
+    const amt = $('#tamt', r), err = $('#terr', r);
+    if (!tx) setTimeout(() => amt.focus(), 250);
+    amt.addEventListener('input', () => { err.textContent = ''; });
+    r.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => { pick = b.dataset.pick; r.querySelectorAll('[data-pick]').forEach((x) => x.setAttribute('aria-pressed', x === b)); err.textContent = ''; }; });
+    $('#txf', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const raw = amt.value.replace(/[,\s원]/g, '');
+      const v = /^\d+(\+\d+)*$/.test(raw) ? raw.split('+').reduce((a, x) => a + parseInt(x, 10), 0) : NaN;
+      if (!(v > 0)) { err.textContent = '금액을 숫자로 적어 주세요'; return; }
+      if (!pick) { err.textContent = '항목을 골라 주세요'; return; }
+      const dt = $('#tdate', r).value || d0;
+      if (dt < S.period.start_date || dt > S.period.end_date) { err.textContent = '이 기간 안의 날짜를 골라 주세요'; return; }
+      const row = { amount: v, item_id: pick, date: dt, memo: $('#tmemo', r).value.trim() || null };
+      $('#tsave', r).disabled = true;
+      const res = tx ? await sb.from('transactions').update(row).eq('id', tx.id).select().single()
+        : await sb.from('transactions').insert({ ...row, type, period_id: S.period.id }).select().single();
+      if (res.error) { err.textContent = fail(res.error); $('#tsave', r).disabled = false; return; }
+      if (tx) Object.assign(tx, res.data); else S.tx.push(res.data);
+      S.tx.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      if (type === 'expense') S.day = dt;
+      closeSheet(); render();
+      const it = itemOf(pick); toast(`${it ? it.name : ''} ${won(v)}원 ${tx ? '고쳤어요' : '기록했어요'}`);
+    };
+    const del = $('#tdel', r);
+    if (del) del.onclick = async () => {
+      const { error } = await sb.from('transactions').delete().eq('id', tx.id);
+      if (error) { err.textContent = fail(error); return; }
+      const i = S.tx.findIndex((x) => x.id === tx.id); S.tx.splice(i, 1); closeSheet(); render();
+      toast('기록을 지웠어요', async () => {
+        const { id, created_at, ...rest } = tx;
+        const { data, error: e2 } = await sb.from('transactions').insert({ id, ...rest }).select().single();
+        if (e2) { toast(fail(e2)); return; }
+        S.tx.splice(i, 0, data); render();
+      });
+    };
+  });
+}
+
 function settingsSheet() {
   const p = S.profile;
   openSheet(`<h3>설정</h3><p class="note" style="margin:0">${esc(S.session.user.email || '')}</p>
@@ -386,6 +559,13 @@ $('#app').addEventListener('click', (e) => {
   else if (b.id === 'reset') doReset();
   else if (b.id === 'retry') { S.view = 'boot'; render(); start(); }
   else if (b.dataset.tab) { S.tab = b.dataset.tab; render(); window.scrollTo(0, 0); }
+  else if (b.id === 'pprev') goPeriod(-1);
+  else if (b.id === 'pnext') goPeriod(1);
+  else if (b.dataset.xtab) { S.xtab = b.dataset.xtab; render(); }
+  else if (b.dataset.day) { S.day = b.dataset.day; render(); }
+  else if (b.id === 'addexp') txSheet({ type: 'expense', date: S.day });
+  else if (b.dataset.addtx) txSheet({ type: 'income', itemId: b.dataset.addtx });
+  else if (b.dataset.tx) { const t = S.tx.find((x) => x.id === b.dataset.tx); if (t) txSheet({ type: t.type, tx: t }); }
   else if (b.dataset.btab) { S.btab = b.dataset.btab; render(); }
   else if (b.dataset.ksub) { S.ksub = b.dataset.ksub; render(); }
   else if (b.dataset.add) addItem(S.btab === 'income' ? 'income' : S.ksub, b.dataset.add, false);
@@ -414,7 +594,7 @@ sb.auth.onAuthStateChange((ev, session) => {
   S.session = session;
   if (uid === lastUid) return;
   lastUid = uid;
-  if (!session) { Object.assign(S, { profile: null, period: null, items: [], view: 'auth', tab: 'budget' }); render(); return; }
+  if (!session) { Object.assign(S, { profile: null, period: null, periods: [], cur: null, items: [], tx: [], day: null, view: 'auth', tab: 'budget' }); render(); return; }
   setTimeout(afterLogin, 0);
 });
 start();
