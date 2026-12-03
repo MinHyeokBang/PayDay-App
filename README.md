@@ -1,2 +1,24 @@
-# PayDay-App
-가계부 앱 개발 도전
+# PayDay
+
+월급날부터 다음 월급날까지 한 달 예산을 관리하는 아이폰 홈 화면용 웹앱(PWA)입니다.
+
+- 기획서: [docs/PLAN.md](docs/PLAN.md)
+- 데이터베이스 설정: [supabase/schema.sql](supabase/schema.sql) (Supabase SQL Editor에서 실행)
+- 호스팅: Vercel (빌드 없이 정적 파일 그대로 배포)
+
+## 구조
+
+| 경로 | 내용 |
+|---|---|
+| `index.html` | 앱 진입점 |
+| `js/app.js` | 화면과 로직 (로그인, 첫 설정, 예산안) |
+| `js/config.js` | Supabase 주소와 공개용 키 |
+| `css/app.css` | 스타일 |
+| `sw.js`, `manifest.webmanifest`, `icons/` | 홈 화면 설치·오프라인용 |
+
+## 진행 상황
+
+- [x] 1단계: 이메일 로그인, 닉네임·월급날 설정, 예산안 탭, 새 기간 시 예산안 복사
+- [ ] 2단계: 수입 탭, 지출 탭(달력 + 현황)
+- [ ] 3단계: 기록보기 탭, 이월
+- [ ] 카카오 로그인
