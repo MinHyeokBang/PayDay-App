@@ -783,6 +783,28 @@ async function undoCarry(p, itemId) {
   if (S.period && np && (S.period.id === np.id || S.period.id === p.id)) await loadItems();
 }
 
+/** 회원 탈퇴: 확인 한 번 더 → 본인 계정과 모든 데이터 삭제 */
+function quitSheet() {
+  openSheet(`<h3>정말 탈퇴하시겠습니까?</h3>
+    <p style="margin:8px 0 4px">탈퇴하면 계정과 함께 예산안, 수입·지출 기록, 이월 내역, 시작 자산이 모두 지워지고 되돌릴 수 없어요.</p>
+    <p class="note" style="margin:0 0 14px">${esc(S.session.user.email || '')}</p>
+    <div class="err" id="qerr" role="alert"></div>
+    <div class="btns"><button class="btn" type="button" id="qno">취소</button><button class="btn danger" type="button" id="qyes">탈퇴하기</button></div>`, (r) => {
+    $('#qno', r).onclick = closeSheet;
+    $('#qyes', r).onclick = async () => {
+      const b = $('#qyes', r); b.disabled = true; b.textContent = '탈퇴하는 중…';
+      const { error } = await sb.rpc('delete_my_account');
+      if (error) {
+        $('#qerr', r).textContent = /delete_my_account|function|schema cache/i.test(error.message || '') ? '탈퇴 기능용 SQL(004_delete_account.sql)을 Supabase에서 먼저 실행해 주세요' : fail(error);
+        b.disabled = false; b.textContent = '탈퇴하기'; return;
+      }
+      closeSheet();
+      await sb.auth.signOut({ scope: 'local' }).catch(() => {});
+      toast('탈퇴했어요. 그동안 PayDay를 써 주셔서 고마워요.');
+    };
+  });
+}
+
 function settingsSheet() {
   const p = S.profile;
   openSheet(`<h3>설정</h3><p class="note" style="margin:0">${esc(S.session.user.email || '')}</p>
@@ -793,7 +815,9 @@ function settingsSheet() {
       <div class="err" id="serr"></div>
       <button class="btn pri" type="submit">저장</button></form>
     <button class="btn" id="oaset" type="button" style="margin-top:20px">시작 자산 입력·수정</button>
-    <button class="btn" id="out" type="button" style="margin-top:8px">로그아웃</button>`, (r) => {
+    <button class="btn" id="out" type="button" style="margin-top:8px">로그아웃</button>
+    <button class="btn" id="quit" type="button" style="margin-top:28px;border:0;background:none;color:var(--bad);font-size:14px">회원 탈퇴</button>`, (r) => {
+    $('#quit', r).onclick = () => { closeSheet(); setTimeout(quitSheet, 250); };
     $('#oaset', r).onclick = () => { closeSheet(); setTimeout(assetsSheet, 250); };
     $('#out', r).onclick = async () => { closeSheet(); await sb.auth.signOut(); };
     $('#sf', r).onsubmit = async (e) => {
