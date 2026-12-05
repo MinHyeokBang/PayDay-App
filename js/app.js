@@ -332,7 +332,7 @@ function vBudget() {
     <h2>내 ${K.label} 예산<em>${won(sumKind(kind))}원</em></h2>
     <div class="list">${mine.length ? mine.map((x) => `<div class="it">
         <span class="nm">${esc(x.name)}${Number(x.carry_in) > 0 ? `<small>${won(x.amount)} + 이월 ${won(x.carry_in)}</small>` : ''}</span>
-        <input class="f num" inputmode="numeric" data-amt="${esc(x.id)}" value="${x.amount ? won(x.amount) : ''}" placeholder="0" aria-label="${esc(x.name)} 금액">
+        <input class="f num" inputmode="numeric" data-money data-amt="${esc(x.id)}" value="${x.amount ? won(x.amount) : ''}" placeholder="0" aria-label="${esc(x.name)} 금액">
         <button class="del" type="button" data-del="${esc(x.id)}" aria-label="${esc(x.name)} 삭제">×</button></div>`).join('')
       : `<div class="empty">아래에서 항목을 눌러 추가하세요.</div>`}</div>
     <h2>항목 추가${K.custom ? `<em>기타 ${customN}/${CUSTOM_MAX}</em>` : ''}</h2>
@@ -433,7 +433,7 @@ function vCalendar() {
   const cells = Array.from({ length: lead }, () => '<span></span>').concat(days.map((d, i) => {
     const k = ymd(d), v = byDay[k] || 0, lab = (i === 0 || d.getDate() === 1) ? `${d.getMonth() + 1}/${d.getDate()}` : d.getDate();
     return `<button type="button" class="day${k === S.day ? ' sel' : ''}${k === today ? ' today' : ''}${d.getDay() === 0 ? ' sun' : ''}" data-day="${k}" aria-label="${d.getMonth() + 1}월 ${d.getDate()}일 지출 ${won(v)}원">
-      <b>${lab}</b>${v ? `<i class="num">${shortWon(v)}</i>` : ''}</button>`;
+      <b>${lab}</b>${v ? `<i class="num${won(v).length > 6 ? ' xs' : ''}">${won(v)}</i>` : ''}</button>`;
   })).join('');
   const sel = parseYmd(S.day), list = S.tx.filter((t) => t.type === 'expense' && t.date === S.day);
   const sum = list.reduce((a, t) => a + Number(t.amount), 0);
@@ -478,9 +478,9 @@ function txSheet({ type, itemId = null, date = null, tx = null }) {
   openSheet(`<h3>${tx ? '기록 고치기' : type === 'income' ? '수입 기록' : '지출 기록'}</h3>
     <form id="txf" novalidate>
       <div class="fl"><label for="tcur">통화</label><select class="f" id="tcur"><option value="">원화 (₩)</option>${CURRENCIES.map((c) => `<option value="${c[0]}" ${tx && tx.currency === c[0] ? 'selected' : ''}>${c[1]} (${c[0]})</option>`).join('')}</select></div>
-      <div class="fl"><label for="tamt" id="tamtl">금액 (12000+4500처럼 더해서 적어도 돼요)</label><input class="f amt num" id="tamt" inputmode="decimal" autocomplete="off" value="${tx ? (tx.currency ? String(Number(tx.fx_amount)) : won(tx.amount)) : ''}" placeholder="0"></div>
+      <div class="fl"><label for="tamt" id="tamtl">금액 (12000+4500처럼 더해서 적어도 돼요)</label><input class="f amt num" id="tamt" data-money inputmode="decimal" autocomplete="off" value="${tx ? (tx.currency ? Number(tx.fx_amount).toLocaleString('en-US', { maximumFractionDigits: 4 }) : won(tx.amount)) : ''}" placeholder="0"></div>
       <div class="fxbox" id="fxbox" hidden><p class="note" id="fxinfo" style="margin:0 0 8px">환율을 불러오는 중…</p>
-        <label for="tkrw" class="note" style="margin:0">원화 금액 (은행에서 실제 낸 돈으로 고칠 수 있어요)</label><input class="f num" id="tkrw" inputmode="numeric" style="margin-top:6px;text-align:right" value="${tx && tx.currency ? won(tx.amount) : ''}" placeholder="0"></div>
+        <label for="tkrw" class="note" style="margin:0">원화 금액 (은행에서 실제 낸 돈으로 고칠 수 있어요)</label><input class="f num" id="tkrw" data-money inputmode="numeric" style="margin-top:6px;text-align:right" value="${tx && tx.currency ? won(tx.amount) : ''}" placeholder="0"></div>
       ${chips}
       <div class="fl"><label for="tdate">날짜</label><input class="f" type="date" id="tdate" value="${d0}" min="${S.period.start_date}" max="${S.period.end_date}"></div>
       <div class="fl"><label for="tmemo">메모</label><input class="f" id="tmemo" maxlength="100" value="${esc(tx ? tx.memo || '' : '')}" placeholder="${type === 'income' ? '예: 12월 급여' : '예: 점심, 다이소'}"></div>
@@ -506,7 +506,7 @@ function txSheet({ type, itemId = null, date = null, tx = null }) {
       const got = await fetchRate(code, $('#tdate', r).value || d0);
       if (n !== seq) return; fx = got; showFx();
     };
-    cur.addEventListener('change', () => { manual = false; refreshFx(); });
+    cur.addEventListener('change', () => { manual = false; fmtMoney(amt); refreshFx(); });
     $('#tdate', r).addEventListener('change', () => { if (cur.value) { manual = false; refreshFx(); } });
     krw.addEventListener('input', () => { manual = true; err.textContent = ''; });
     amt.addEventListener('input', () => { err.textContent = ''; if (cur.value) showFx(); });
@@ -737,7 +737,28 @@ document.addEventListener('input', (e) => {
   clearTimeout(typing[t.dataset.amt]);
   typing[t.dataset.amt] = setTimeout(() => { const v = parseAmt(t.value); if (!Number.isNaN(v)) setAmount(t.dataset.amt, v, true); }, 900);
 });
-document.addEventListener('focusin', (e) => { const t = e.target; if (t.dataset && t.dataset.amt) { t.value = String(t.value).replace(/,/g, ''); t.select(); } });
+/** 입력하는 동안 1,000 단위 쉼표 넣기 (커서 위치 유지). 원화는 12,000+4,500 처럼 더하기 허용, 외화는 소수점 허용 */
+function fmtMoney(el) {
+  const dec = el.id === 'tamt' && !!(document.getElementById('tcur') || {}).value;
+  const keep = dec ? /[\d.]/ : /[\d+]/;
+  const v = el.value, caret = el.selectionStart ?? v.length;
+  const before = [...v.slice(0, caret)].filter((c) => keep.test(c)).length;
+  const com = (d) => d.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  let out;
+  if (dec) {
+    const c = v.replace(/[^\d.]/g, ''), i = c.indexOf('.');
+    out = i < 0 ? com(c) : com(c.slice(0, i) || '0') + '.' + c.slice(i + 1).replace(/\./g, '').slice(0, 4);
+  } else {
+    out = v.replace(/[^\d+]/g, '').replace(/\+{2,}/g, '+').split('+').map(com).join('+');
+  }
+  if (out === v) return;
+  el.value = out;
+  let n = 0, pos = 0;
+  while (pos < out.length && n < before) { if (keep.test(out[pos])) n++; pos++; }
+  try { el.setSelectionRange(pos, pos); } catch (x) { /* 일부 입력칸은 커서 이동 불가 */ }
+}
+document.addEventListener('input', (e) => { const t = e.target; if (t.matches && t.matches('[data-money]')) fmtMoney(t); }, true);
+document.addEventListener('focusin', (e) => { const t = e.target; if (t.dataset && t.dataset.amt) { t.select(); } });
 document.addEventListener('keydown', (e) => { const t = e.target; if (e.key === 'Enter' && t.dataset && t.dataset.amt) t.blur(); });
 $('#app').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
