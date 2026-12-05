@@ -24,4 +24,5 @@
 - [x] 외화 기록 (환율 자동 조회, 원화 금액 수정 가능) — supabase/002_fx.sql 실행 필요
 - [x] 시작 자산 입력 (첫 설정 다음 단계, 설정에서 수정) — supabase/003_opening_assets.sql 실행 필요
 - [x] 회원 탈퇴 (확인 후 계정·데이터 삭제) — supabase/004_delete_account.sql 실행 필요
+- [x] 자산 평가: 외화 자동(오늘 환율), 기간 말 평가액 입력, 원금·수익률 — supabase/005_asset_valuations.sql 실행 필요
 - [ ] 카카오 로그인

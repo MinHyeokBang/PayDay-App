@@ -651,8 +651,62 @@ async function loadAll() {
   const [a, b] = await Promise.all([sb.from('budget_items').select('*'), sb.from('transactions').select('*')]);
   if (a.error) throw a.error; if (b.error) throw b.error;
   await loadPeriods();
-  S.all = { items: a.data || [], tx: b.data || [] };
+  const v = await sb.from('asset_valuations').select('*');
+  S.valsMissing = !!v.error;
+  S.all = { items: a.data || [], tx: b.data || [], vals: v.error ? [] : (v.data || []) };
 }
+
+/* ---------- 자산 장부: 원금(시작 자산 + 저축) · 평가액 · 수익 ---------- */
+S.rates = {};
+/** 오늘 환율이 필요한 통화를 불러오고, 다 받으면 다시 그림 */
+function needRates(codes) {
+  const today = ymd(new Date()), miss = codes.filter((c) => !(c in S.rates));
+  if (!miss.length) return;
+  for (const c of miss) S.rates[c] = null;
+  Promise.all(miss.map((c) => fetchRate(c, today).then((r) => { S.rates[c] = r ? r.rate : 0; }))).then(() => { if (S.tab === 'history') render(); });
+}
+function assetBook() {
+  const start = Object.fromEntries(S.periods.map((p) => [p.id, p.start_date]));
+  const item = Object.fromEntries(S.all.items.filter((x) => x.kind === 'saving').map((x) => [x.id, x.name]));
+  const book = {};
+  const get = (n) => (book[n] = book[n] || { name: n, opening: 0, deposits: [], fx: {}, krwOnly: 0 });
+  for (const o of S.opening || []) {
+    const b = get(o.name); b.opening = Number(o.amount); b.o = o;
+    if (o.currency && o.fx_amount) b.fx[o.currency] = (b.fx[o.currency] || 0) + Number(o.fx_amount); else b.krwOnly += Number(o.amount);
+  }
+  for (const t of S.all.tx) {
+    const n = item[t.item_id]; if (!n) continue;
+    const b = get(n); b.deposits.push({ amt: Number(t.amount), start: start[t.period_id] || '' });
+    if (t.currency && t.fx_amount) b.fx[t.currency] = (b.fx[t.currency] || 0) + Number(t.fx_amount); else b.krwOnly += Number(t.amount);
+  }
+  const vals = S.all.vals || [];
+  for (const b of Object.values(book)) {
+    b.principal = b.opening + b.deposits.reduce((a, d) => a + d.amt, 0);
+    b.isFx = Object.keys(b.fx).length > 0;
+    if (b.isFx) {
+      const codes = Object.keys(b.fx); needRates(codes);
+      const ready = codes.every((c) => S.rates[c] > 0);
+      b.value = ready ? Math.round(b.krwOnly + codes.reduce((a, c) => a + b.fx[c] * S.rates[c], 0)) : b.principal;
+      b.how = ready ? 'fx' : 'fxwait';
+    } else {
+      const mine = vals.filter((v) => v.name === b.name).map((v) => ({ ...v, start: start[v.period_id] || '' })).sort((a, c) => (a.start < c.start ? 1 : -1));
+      const last = mine[0];
+      if (last) { b.value = Number(last.value) + b.deposits.filter((d) => d.start > last.start).reduce((a, d) => a + d.amt, 0); b.how = 'val'; b.valAt = last.start; }
+      else { b.value = b.principal; b.how = 'principal'; }
+    }
+    b.gain = b.value - b.principal;
+  }
+  return Object.values(book).filter((b) => b.principal || b.value).sort((a, c) => c.value - a.value);
+}
+/** 기간 p 끝 시점의 원금 (그 기간까지 넣은 돈) */
+function principalAt(name, p) {
+  const start = Object.fromEntries(S.periods.map((x) => [x.id, x.start_date]));
+  const ids = new Set(S.all.items.filter((x) => x.kind === 'saving' && x.name === name).map((x) => x.id));
+  const o = (S.opening || []).find((x) => x.name === name);
+  return (o ? Number(o.amount) : 0) + S.all.tx.filter((t) => ids.has(t.item_id) && (start[t.period_id] || '') <= p.start_date).reduce((a, t) => a + Number(t.amount), 0);
+}
+const signWon = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${won(Math.abs(n))}`;
+const pct = (g, b) => (b ? `${g > 0 ? '+' : g < 0 ? '−' : ''}${(Math.abs(g) / b * 100).toFixed(1)}%` : '');
 const isEnded = (p) => p.end_date < ymd(new Date());
 function periodStats(p) {
   const items = S.all.items.filter((x) => x.period_id === p.id), tx = S.all.tx.filter((t) => t.period_id === p.id);
@@ -676,17 +730,16 @@ function vHistory() {
   const done = stats.filter((x) => x.ended && x.inc);
   const rate = done.length ? done.reduce((a, x) => a + (x.inc - x.expU) / x.inc, 0) / done.length : null;
   const totalSave = stats.reduce((a, x) => a + x.savU, 0);
-  const byName = {};
-  for (const x of S.opening || []) byName[x.name] = { start: Number(x.amount), add: 0, o: x };
-  const itemName = Object.fromEntries(S.all.items.filter((x) => x.kind === 'saving').map((x) => [x.id, x.name]));
-  for (const t of S.all.tx) { const n = itemName[t.item_id]; if (!n) continue; (byName[n] = byName[n] || { start: 0, add: 0 }).add += Number(t.amount); }
-  const names = Object.keys(byName).sort((a, b) => (byName[b].start + byName[b].add) - (byName[a].start + byName[a].add));
-  return `<section class="hero"><div class="lbl">총 자산 (시작 자산 + 앱에서 저축·투자)</div>
-    <div class="big num">${won(opening + totalSave)}<span> 원</span></div>
-    <div class="lbl">시작 자산 ${won(opening)}원 · 저축·투자 ${won(totalSave)}원${rate != null ? ` · 평균 저축률 ${Math.round(rate * 100)}%` : ''}</div></section>
-    ${names.length ? `<h2>자산별<em><button type="button" class="lnk" id="oaedit">시작 자산 수정</button></em></h2><div class="list">${names.map((n) => { const v = byName[n]; return `<div class="st"><span class="nm">${esc(n)}${v.o && v.o.currency ? `<small> ${esc(fxText({ currency: v.o.currency, fx_amount: v.o.fx_amount, amount: v.o.amount, fx_date: v.o.as_of, date: v.o.as_of }))}</small>` : ''}</span><span class="num">${won(v.start + v.add)}<small>${v.start ? ` 시작 ${won(v.start)}` : ''}${v.add ? ` + 저축 ${won(v.add)}` : ''}</small></span></div>`; }).join('')}</div>`
+  const book = assetBook();
+  const P = book.reduce((a, b) => a + b.principal, 0), V = book.reduce((a, b) => a + b.value, 0), G = V - P;
+  const howTxt = (b) => b.how === 'fx' ? `오늘 환율 · ${Object.entries(b.fx).map(([c, f]) => `${Number(f).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}${CUR[c] ? CUR[c][2] : c}`).join(' ')}` : b.how === 'fxwait' ? '환율 불러오는 중' : b.how === 'val' ? `${(() => { const vp = S.periods.find((x) => x.start_date === b.valAt); const e = vp ? parseYmd(vp.end_date) : parseYmd(b.valAt); return `${e.getMonth() + 1}/${e.getDate()}`; })()} 평가액 + 이후 저축` : '원금 기준 (평가액 미입력)';
+  return `<section class="hero"><div class="lbl">총 자산 (평가액 기준)</div>
+    <div class="big num">${won(V)}<span> 원</span></div>
+    <div class="lbl">원금 ${won(P)}원 · 수익 <span class="${G < 0 ? 'neg' : G > 0 ? 'pos' : ''}">${signWon(G)}원 ${pct(G, P)}</span>${rate != null ? ` · 평균 저축률 ${Math.round(rate * 100)}%` : ''}</div></section>
+    ${book.length ? `<h2>자산별<em><button type="button" class="lnk" id="oaedit">시작 자산 수정</button></em></h2><div class="list">${book.map((b) => `<div class="st"><span class="nm">${esc(b.name)}<small class="how">${esc(howTxt(b))}</small></span>
+      <span class="num">${won(b.value)}<small class="sub">원금 ${won(b.principal)}${b.gain ? ` · <span class="${b.gain < 0 ? 'neg' : 'pos'}">${signWon(b.gain)} ${pct(b.gain, b.principal)}</span>` : ''}</small></span></div>`).join('')}</div>`
       : `<p class="note"><button type="button" class="lnk" id="oaedit">이미 모아 둔 자산 입력하기</button></p>`}
-    <p class="note">이자·배당·평가액 변동은 아직 반영되지 않아요.</p>
+    <p class="note">외화는 오늘 환율로 자동 계산돼요. CMA·ETF·주식 등은 기간 카드를 눌러 기간 말 평가액을 적으면 반영돼요.</p>
     ${stats.length ? '<h2>기간별 기록</h2>' : ''}
     ${stats.map((x) => {
       const s = parseYmd(x.p.start_date), e = parseYmd(x.p.end_date), [c, l] = tier(x.expU, x.expB);
@@ -695,9 +748,17 @@ function vHistory() {
         <span class="ch"><b>${s.getMonth() + 1}/${s.getDate()} ~ ${e.getMonth() + 1}/${e.getDate()}</b>${x.ended ? '' : '<em class="pill t-save">진행 중</em>'}${l ? `<em class="pill t-${c}">${l}</em>` : ''}</span>
         <span class="cg"><span><small>수입</small><span class="num">${won(x.inc)}</span></span><span><small>지출</small><span class="num">${won(x.expU)}</span></span><span><small>저축·투자</small><span class="num">${won(x.savU)}</span></span></span>
         <span class="bar sm"><i class="t-${c}" style="width:${x.expB ? Math.min(100, x.expU / x.expB * 100) : 0}%"></i></span>
-        <span class="cf"><span>지출 예산 ${won(x.expB)}원 중 ${x.expB ? Math.round(x.expU / x.expB * 100) : 0}% 사용</span>${can > 0 ? `<span class="cc">이월 가능 ${won(can)}원 ›</span>` : x.carriedOut ? `<span class="cd">이월함 ${won(x.carriedOut)}원</span>` : ''}</span>
+        <span class="cf"><span>지출 예산 ${won(x.expB)}원 중 ${x.expB ? Math.round(x.expU / x.expB * 100) : 0}% 사용</span>${can > 0 ? `<span class="cc">이월 가능 ${won(can)}원 ›</span>` : x.carriedOut ? `<span class="cd">이월함 ${won(x.carriedOut)}원</span>` : ''}${x.ended && needVal(x.p) ? '<span class="cc">평가액 입력 ›</span>' : ''}</span>
       </button>`;
     }).join('')}`;
+}
+const VOLATILE = ['CMA', 'ISA', '연금저축/IRP', '국내주식', '해외주식', 'ETF/펀드'];
+/** 평가액을 적을 수 있는 자산: 외화 제외, 그 기간까지 원금이 있는 자산 */
+function valNames(p) { return assetBook().filter((b) => !b.isFx && principalAt(b.name, p) > 0).map((b) => b.name); }
+function needVal(p) {
+  if (S.valsMissing) return false;
+  const has = new Set((S.all.vals || []).filter((v) => v.period_id === p.id).map((v) => v.name));
+  return valNames(p).some((n) => VOLATILE.includes(n) && !has.has(n));
 }
 function histSheet(pid) {
   const p = S.periods.find((x) => x.id === pid); if (!p) return;
@@ -717,7 +778,14 @@ function histSheet(pid) {
     ${can ? `<p class="note">체크한 항목의 남은 돈이 다음 기간 같은 항목 예산에 더해져요. 저축/투자는 이월하지 않아요.</p>
       <div class="btns"><button class="btn pri" type="button" id="csel">선택한 항목 이월</button><button class="btn" type="button" id="call" style="flex:none;width:auto">전체 이월</button></div>`
       : `<p class="note">${x.ended ? '이월할 남은 돈이 없어요.' : '기간이 끝나면 남은 돈을 다음 기간으로 이월할 수 있어요.'}</p>`}
-    <div class="err" id="herr" role="alert"></div>`, (r) => {
+    <div class="err" id="herr" role="alert"></div>
+    ${vSection(p)}`, (r) => {
+    const vs = $('#vsave', r);
+    if (vs) vs.onclick = async () => {
+      vs.disabled = true;
+      try { await saveVals(p, r); closeSheet(); render(); toast('평가액을 저장했어요'); }
+      catch (e2) { $('#verr', r).textContent = /asset_valuations|schema cache|relation/i.test((e2 && e2.message) || '') ? '평가액용 SQL(005_asset_valuations.sql)을 Supabase에서 먼저 실행해 주세요' : (e2 && /숫자로/.test(e2.message) ? e2.message : fail(e2)); vs.disabled = false; }
+    };
     const run = async (ids, btn) => {
       if (!ids.length) { $('#herr', r).textContent = '이월할 항목을 골라 주세요'; return; }
       btn.disabled = true;
@@ -731,6 +799,33 @@ function histSheet(pid) {
     }; });
   });
 }
+function vSection(p) {
+  const names = valNames(p);
+  const fxNames = assetBook().filter((b) => b.isFx).map((b) => b.name);
+  if (!names.length && !fxNames.length) return '';
+  const mine = Object.fromEntries((S.all.vals || []).filter((v) => v.period_id === p.id).map((v) => [v.name, v]));
+  return `<h2>자산 평가액<em>기간 말 기준</em></h2>
+    <p class="note" style="margin:0 0 8px">증권·은행 앱에서 본 평가 금액을 적으세요. 비워 두면 원금으로 계산해요. 이자가 붙은 예금·CMA도 잔액을 적으면 돼요.</p>
+    ${names.length ? `<div class="list">${names.map((n) => { const pa = principalAt(n, p); return `<div class="ar" data-vname="${esc(n)}"><span class="nm">${esc(n)}<small class="note" style="display:block;margin:0">원금 ${won(pa)}원</small></span>
+      <input class="f num" data-money inputmode="numeric" data-vval placeholder="${won(pa)}" aria-label="${esc(n)} 평가액" value="${mine[n] ? won(mine[n].value) : ''}"></div>`; }).join('')}</div>
+      <div class="err" id="verr" role="alert"></div><button class="btn pri" type="button" id="vsave" style="margin-top:10px">평가액 저장</button>` : ''}
+    ${fxNames.length ? `<p class="note">${fxNames.map(esc).join(', ')}은 오늘 환율로 자동 계산돼서 입력하지 않아도 돼요.</p>` : ''}`;
+}
+async function saveVals(p, r) {
+  const rows = [], drop = [];
+  const mine = Object.fromEntries((S.all.vals || []).filter((v) => v.period_id === p.id).map((v) => [v.name, v]));
+  for (const el of r.querySelectorAll('[data-vname]')) {
+    const name = el.dataset.vname, raw = el.querySelector('[data-vval]').value.trim();
+    if (!raw) { if (mine[name]) drop.push(mine[name].id); continue; }
+    const v = parseAmt(raw); if (Number.isNaN(v)) throw new Error(`${name} 평가액을 숫자로 적어 주세요`);
+    rows.push({ period_id: p.id, name, value: v });
+  }
+  if (rows.length) { const { error } = await sb.from('asset_valuations').upsert(rows, { onConflict: 'period_id,name' }); if (error) throw error; }
+  for (const id of drop) { const { error } = await sb.from('asset_valuations').delete().eq('id', id); if (error) throw error; }
+  const v = await sb.from('asset_valuations').select('*'); if (v.error) throw v.error;
+  S.all.vals = v.data || [];
+}
+
 /** 다음 기간을 찾거나 만들고, 비어 있으면 이번 기간 예산안을 복사 */
 async function nextPeriodOf(p) {
   const d = parseYmd(p.end_date); d.setDate(d.getDate() + 1);
