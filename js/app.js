@@ -195,6 +195,7 @@ async function loadPeriod() {
     await openPeriod(S.cur);
     S.view = 'main'; render();
     if (!S.items.length) await offerCopy();
+    else maybeRecap();
   } catch (e) { S.view = 'error'; S.err = fail(e); render(); }
 }
 async function goPeriod(step) {
@@ -779,7 +780,9 @@ function histSheet(pid) {
       <div class="btns"><button class="btn pri" type="button" id="csel">선택한 항목 이월</button><button class="btn" type="button" id="call" style="flex:none;width:auto">전체 이월</button></div>`
       : `<p class="note">${x.ended ? '이월할 남은 돈이 없어요.' : '기간이 끝나면 남은 돈을 다음 기간으로 이월할 수 있어요.'}</p>`}
     <div class="err" id="herr" role="alert"></div>
-    ${vSection(p)}`, (r) => {
+    ${vSection(p)}
+    ${x.ended ? '<button class="btn" type="button" id="rcagain" style="margin-top:18px">이 기간 정산 다시 보기</button>' : ''}`, (r) => {
+    const ra = $('#rcagain', r); if (ra) ra.onclick = () => { closeSheet(); setTimeout(() => showRecap(p), 250); };
     const vs = $('#vsave', r);
     if (vs) vs.onclick = async () => {
       vs.disabled = true;
@@ -899,6 +902,85 @@ function quitSheet() {
     };
   });
 }
+
+/* ---------- 기간 정산 (스토리형 화면) ---------- */
+const RECAP_KEY = 'payday-recap-seen';
+const seenRecaps = () => { try { return JSON.parse(localStorage.getItem(RECAP_KEY) || '[]'); } catch (e) { return []; } };
+function markRecap(id) { try { const a = seenRecaps(); if (!a.includes(id)) { a.push(id); localStorage.setItem(RECAP_KEY, JSON.stringify(a.slice(-60))); } } catch (e) { /* 저장 불가 브라우저 */ } }
+/** 가장 최근에 끝난 기간의 정산을 아직 안 봤으면 보여줌 */
+async function maybeRecap() {
+  try {
+    const ended = S.periods.filter((p) => isEnded(p)).sort((a, b) => (a.start_date < b.start_date ? 1 : -1));
+    const p = ended[0]; if (!p || seenRecaps().includes(p.id)) return;
+    if (!S.all) await loadAll();
+    const x = periodStats(p); if (x.empty || !x.rows.some((r) => r.x.kind !== 'income')) return;
+    showRecap(p);
+  } catch (e) { /* 정산 화면은 실패해도 앱 사용에 지장 없음 */ }
+}
+function recapData(p) {
+  const x = periodStats(p);
+  const exp = x.rows.filter((r) => r.x.kind === 'fixed' || r.x.kind === 'variable');
+  const sav = x.rows.filter((r) => r.x.kind === 'saving' && r.b > 0);
+  const okExp = exp.filter((r) => r.u <= r.b), okSav = sav.filter((r) => r.u >= r.b);
+  const total = exp.length + sav.length, done = okExp.length + okSav.length;
+  const over = exp.filter((r) => r.u > r.b).sort((a, b) => (b.u - b.b) - (a.u - a.b));
+  const saved = exp.filter((r) => r.b > 0 && r.u / r.b < 0.6).sort((a, b) => (b.b - b.u) - (a.b - a.u));
+  const nth = S.periods.filter((q) => q.start_date <= p.start_date && !periodStats(q).empty).length;
+  return { x, total, done, rate: total ? Math.round(done / total * 100) : 0, over, saved, okSav, sav, nth, left: exp.reduce((a, r) => a + r.left, 0) };
+}
+function showRecap(p) {
+  const d = recapData(p), s = parseYmd(p.start_date), e = parseYmd(p.end_date);
+  const lst = (rs, f) => rs.slice(0, 5).map((r) => `<li><span>${esc(r.x.name)}</span><b class="num">${f(r)}</b></li>`).join('') + (rs.length > 5 ? `<li class="more">외 ${rs.length - 5}개</li>` : '');
+  const slides = [
+    { c: 'rc-1', h: `<p class="k">${s.getMonth() + 1}월 ${s.getDate()}일 ~ ${e.getMonth() + 1}월 ${e.getDate()}일</p>
+      <h2>${esc(S.profile.nickname)}님,<br>수고하셨어요!</h2><p class="big"><span class="num">${d.nth}</span>번째 기간이<br>끝났어요</p>
+      <p class="sm">한 달 동안 어떻게 썼는지 같이 볼까요?</p>` },
+    { c: d.rate >= 80 ? 'rc-ok' : d.rate >= 50 ? 'rc-mid' : 'rc-low', h: `<p class="k">예산안 달성률</p>
+      <p class="huge"><span class="num" data-count="${d.rate}">${d.rate}</span>%</p>
+      <p class="sm">${d.total}개 항목 중 <b>${d.done}개</b>를 예산 안에서 지켰어요${d.sav.length ? `<br>저축·투자 목표는 ${d.sav.length}개 중 ${d.okSav.length}개 달성` : ''}</p>
+      <div class="meter"><i style="width:${d.rate}%"></i></div>` },
+    { c: 'rc-over', h: d.over.length ? `<p class="k">아쉬웠던 항목</p><h2>이번 기간에는<br>${d.over.length}개 항목이 초과됐어요</h2>
+      <ul>${lst(d.over, (r) => `+${won(r.u - r.b)}원`)}</ul><p class="sm">다음 기간엔 예산을 조금 늘리거나 아껴 볼까요?</p>`
+      : `<p class="k">아쉬웠던 항목</p><h2>초과한 항목이<br>하나도 없어요!</h2><p class="sm">모든 지출을 예산 안에서 지켰어요. 대단해요.</p>` },
+    { c: 'rc-save', h: d.saved.length ? `<p class="k">잘 아낀 항목</p><h2>${d.saved.length}개 항목은<br>여유롭게 절약했어요</h2>
+      <ul>${lst(d.saved, (r) => `${won(r.b - r.u)}원 남김`)}</ul>${d.left > 0 ? `<p class="sm">지출 예산에서 총 <b>${won(d.left)}원</b>이 남았어요. 기록에서 다음 기간으로 이월할 수 있어요.</p>` : ''}`
+      : `<p class="k">잘 아낀 항목</p><h2>이번엔 넉넉히 남긴<br>항목이 없었어요</h2><p class="sm">예산을 알뜰하게 꽉 채워 썼어요.</p>` },
+    { c: 'rc-end', h: `<p class="k">정산 끝</p><h2>자세한 기록은<br>기록보기에서 볼 수 있어요</h2>
+      <p class="sm">항목별 사용 내역, 이월, 자산 평가액 입력까지 한 번에 할 수 있어요.</p>
+      <button class="rc-go" type="button" id="rcgo">기록 보러가기</button>` },
+  ];
+  let i = 0;
+  const el = document.createElement('div'); el.className = 'recap'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', '기간 정산');
+  const draw = () => {
+    const sl = slides[i];
+    el.className = `recap ${sl.c}`;
+    el.innerHTML = `<div class="rc-bars">${slides.map((_, k) => `<i class="${k < i ? 'done' : k === i ? 'on' : ''}"></i>`).join('')}</div>
+      <button class="rc-x" type="button" aria-label="닫기">✕</button>
+      <div class="rc-body">${sl.h}</div>
+      ${i < slides.length - 1 ? `<div class="rc-nav"><button type="button" class="rc-prev" ${i === 0 ? 'disabled' : ''}>이전</button><button type="button" class="rc-next">다음</button></div>` : ''}`;
+    const cnt = el.querySelector('[data-count]');
+    if (cnt && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const to = +cnt.dataset.count, t0 = performance.now();
+      const step = (t) => { const k = Math.min(1, (t - t0) / 900); cnt.textContent = Math.round(to * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(step); };
+      cnt.textContent = '0'; requestAnimationFrame(step);
+    }
+  };
+  const close = () => { markRecap(p.id); el.remove(); document.removeEventListener('keydown', key); };
+  const go = (k) => { i = Math.max(0, Math.min(slides.length - 1, i + k)); draw(); };
+  const key = (ev) => { if (ev.key === 'ArrowRight') go(1); else if (ev.key === 'ArrowLeft') go(-1); else if (ev.key === 'Escape') close(); };
+  el.addEventListener('click', (ev) => {
+    const t = ev.target;
+    if (t.closest('.rc-x')) return close();
+    if (t.closest('#rcgo')) { close(); S.tab = 'history'; render(); setTimeout(() => histSheet(p.id), 300); return; }
+    if (t.closest('.rc-next')) return go(1);
+    if (t.closest('.rc-prev')) return go(-1);
+    if (t.closest('button,a,li')) return;
+    go(ev.clientX < window.innerWidth / 3 ? -1 : 1);
+  });
+  document.addEventListener('keydown', key);
+  document.body.appendChild(el); draw();
+}
+window.__showRecap = (id) => showRecap(S.periods.find((x) => x.id === id));
 
 function settingsSheet() {
   const p = S.profile;
