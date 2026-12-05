@@ -274,7 +274,7 @@ const TABS = [
 ];
 function vMain() {
   const s = parseYmd(S.period.start_date), e = parseYmd(S.period.end_date);
-  const body = S.tab === 'budget' ? vBudget() : S.tab === 'income' ? vIncome() : S.tab === 'expense' ? vExpense() : vSoon();
+  const body = S.tab === 'budget' ? vBudget() : S.tab === 'income' ? vIncome() : S.tab === 'expense' ? vExpense() : vHistory();
   const i = S.periods.findIndex((x) => x.id === S.period.id), past = S.period.id !== (S.cur && S.cur.id);
   return `<div class="wrap">
     <header class="top"><button class="ib" type="button" id="pprev" aria-label="이전 기간" ${i <= 0 ? 'disabled' : ''}>‹</button>
@@ -500,6 +500,134 @@ function txSheet({ type, itemId = null, date = null, tx = null }) {
   });
 }
 
+/* ---------- 3단계: 기록보기 · 이월 ---------- */
+/** 모든 기간의 예산 항목·기록을 불러와 기간별로 묶음 */
+async function loadAll() {
+  const [a, b] = await Promise.all([sb.from('budget_items').select('*'), sb.from('transactions').select('*')]);
+  if (a.error) throw a.error; if (b.error) throw b.error;
+  await loadPeriods();
+  S.all = { items: a.data || [], tx: b.data || [] };
+}
+const isEnded = (p) => p.end_date < ymd(new Date());
+function periodStats(p) {
+  const items = S.all.items.filter((x) => x.period_id === p.id), tx = S.all.tx.filter((t) => t.period_id === p.id);
+  const used = (id) => tx.filter((t) => t.item_id === id).reduce((a, t) => a + Number(t.amount), 0);
+  const rows = items.map((x) => { const b = budgetOf(x), u = used(x.id); return { x, b, u, left: b - u }; });
+  const sum = (ks, f) => rows.filter((r) => ks.includes(r.x.kind)).reduce((a, r) => a + f(r), 0);
+  const inc = tx.filter((t) => t.type === 'income').reduce((a, t) => a + Number(t.amount), 0);
+  const expB = sum(['fixed', 'variable'], (r) => r.b), expU = sum(['fixed', 'variable'], (r) => r.u);
+  const savB = sum(['saving'], (r) => r.b), savU = sum(['saving'], (r) => r.u);
+  const carryable = rows.filter((r) => (r.x.kind === 'fixed' || r.x.kind === 'variable') && r.left > 0 && !Number(r.x.carried_out));
+  return { p, rows, inc, expB, expU, savB, savU, carryable, carriedOut: rows.reduce((a, r) => a + Number(r.x.carried_out || 0), 0), ended: isEnded(p), empty: !items.length && !tx.length };
+}
+function vHistory() {
+  if (!S.all) {
+    loadAll().then(render).catch((e) => toast(fail(e)));
+    return '<div class="soon">기록을 불러오는 중…</div>';
+  }
+  const stats = S.periods.slice().reverse().map(periodStats).filter((x) => !x.empty);
+  if (!stats.length) return '<div class="soon"><b>아직 기록이 없어요</b>예산안을 쓰고 지출을 기록하면 기간별로 여기에 쌓여요.</div>';
+  const done = stats.filter((x) => x.ended && x.inc);
+  const rate = done.length ? done.reduce((a, x) => a + (x.inc - x.expU) / x.inc, 0) / done.length : null;
+  const totalSave = stats.reduce((a, x) => a + x.savU, 0);
+  return `<section class="hero"><div class="lbl">지금까지 저축·투자한 돈</div>
+    <div class="big num">${won(totalSave)}<span> 원</span></div>
+    <div class="lbl">${stats.length}개 기간${rate != null ? ` · 끝난 기간 평균 저축률 ${Math.round(rate * 100)}%` : ''}</div></section>
+    ${stats.map((x) => {
+      const s = parseYmd(x.p.start_date), e = parseYmd(x.p.end_date), [c, l] = tier(x.expU, x.expB);
+      const can = x.ended ? x.carryable.reduce((a, r) => a + r.left, 0) : 0;
+      return `<button class="card" type="button" data-hist="${esc(x.p.id)}">
+        <span class="ch"><b>${s.getMonth() + 1}/${s.getDate()} ~ ${e.getMonth() + 1}/${e.getDate()}</b>${x.ended ? '' : '<em class="pill t-save">진행 중</em>'}${l ? `<em class="pill t-${c}">${l}</em>` : ''}</span>
+        <span class="cg"><span><small>수입</small><span class="num">${won(x.inc)}</span></span><span><small>지출</small><span class="num">${won(x.expU)}</span></span><span><small>저축·투자</small><span class="num">${won(x.savU)}</span></span></span>
+        <span class="bar sm"><i class="t-${c}" style="width:${x.expB ? Math.min(100, x.expU / x.expB * 100) : 0}%"></i></span>
+        <span class="cf"><span>지출 예산 ${won(x.expB)}원 중 ${x.expB ? Math.round(x.expU / x.expB * 100) : 0}% 사용</span>${can > 0 ? `<span class="cc">이월 가능 ${won(can)}원 ›</span>` : x.carriedOut ? `<span class="cd">이월함 ${won(x.carriedOut)}원</span>` : ''}</span>
+      </button>`;
+    }).join('')}`;
+}
+function histSheet(pid) {
+  const p = S.periods.find((x) => x.id === pid); if (!p) return;
+  const x = periodStats(p), s = parseYmd(p.start_date), e = parseYmd(p.end_date);
+  const line = (r) => {
+    const sav = r.x.kind === 'saving', [c, l] = sav ? ['save', r.b ? `${Math.round(r.u / r.b * 100)}%` : ''] : tier(r.u, r.b);
+    const co = Number(r.x.carried_out || 0);
+    const box = !sav && x.ended && r.left > 0 && !co ? `<input type="checkbox" class="ck" data-ck="${esc(r.x.id)}" aria-label="${esc(r.x.name)} 이월" checked>` : '<span class="ck0"></span>';
+    return `<div class="hl">${box}<span class="nm">${esc(r.x.name)}${l ? `<em class="pill t-${c}">${l}</em>` : ''}<small>${won(r.u)} / ${won(r.b)}원</small></span>
+      <span class="num ${r.left < 0 ? 'neg' : ''}">${sav ? '' : (r.left < 0 ? '−' : '') + won(Math.abs(r.left))}${co ? `<small class="cd">이월함 · <button type="button" class="lnk" data-uncarry="${esc(r.x.id)}">취소</button></small>` : ''}</span></div>`;
+  };
+  const grp = (k) => { const rs = x.rows.filter((r) => r.x.kind === k); return rs.length ? `<h2>${KINDS[k].label}${k === 'saving' ? '' : '<em>남은 돈</em>'}</h2><div class="list">${rs.map(line).join('')}</div>` : ''; };
+  const can = x.carryable.length && x.ended;
+  openSheet(`<h3>${s.getMonth() + 1}월 ${s.getDate()}일 ~ ${e.getMonth() + 1}월 ${e.getDate()}일</h3>
+    <p class="note" style="margin:0">수입 ${won(x.inc)} · 지출 ${won(x.expU)} / ${won(x.expB)} · 저축·투자 ${won(x.savU)} / ${won(x.savB)}</p>
+    ${grp('fixed')}${grp('variable')}${grp('saving')}
+    ${can ? `<p class="note">체크한 항목의 남은 돈이 다음 기간 같은 항목 예산에 더해져요. 저축/투자는 이월하지 않아요.</p>
+      <div class="btns"><button class="btn pri" type="button" id="csel">선택한 항목 이월</button><button class="btn" type="button" id="call" style="flex:none;width:auto">전체 이월</button></div>`
+      : `<p class="note">${x.ended ? '이월할 남은 돈이 없어요.' : '기간이 끝나면 남은 돈을 다음 기간으로 이월할 수 있어요.'}</p>`}
+    <div class="err" id="herr" role="alert"></div>`, (r) => {
+    const run = async (ids, btn) => {
+      if (!ids.length) { $('#herr', r).textContent = '이월할 항목을 골라 주세요'; return; }
+      btn.disabled = true;
+      try { const n = await carryOver(p, ids); closeSheet(); render(); toast(`${n}개 항목, ${won(x.carryable.filter((c) => ids.includes(c.x.id)).reduce((a, c) => a + c.left, 0))}원을 다음 기간으로 이월했어요`); }
+      catch (e2) { $('#herr', r).textContent = fail(e2); btn.disabled = false; }
+    };
+    const cs = $('#csel', r); if (cs) cs.onclick = () => run([...r.querySelectorAll('[data-ck]:checked')].map((c) => c.dataset.ck), cs);
+    const ca = $('#call', r); if (ca) ca.onclick = () => run(x.carryable.map((c) => c.x.id), ca);
+    r.querySelectorAll('[data-uncarry]').forEach((b) => { b.onclick = async () => {
+      try { await undoCarry(p, b.dataset.uncarry); histSheet(pid); render(); toast('이월을 취소했어요'); } catch (e2) { $('#herr', r).textContent = fail(e2); }
+    }; });
+  });
+}
+/** 다음 기간을 찾거나 만들고, 비어 있으면 이번 기간 예산안을 복사 */
+async function nextPeriodOf(p) {
+  const d = parseYmd(p.end_date); d.setDate(d.getDate() + 1);
+  const start = ymd(d);
+  let np = S.periods.find((x) => x.start_date === start);
+  if (!np) {
+    const { e } = periodFor(d, S.profile.cycle_day);
+    const end = e < d ? ymd(d) : ymd(e);
+    const ins = await sb.from('periods').insert({ start_date: start, end_date: end }).select().single();
+    if (ins.error) { const again = await sb.from('periods').select('*').eq('start_date', start).maybeSingle(); if (!again.data) throw ins.error; np = again.data; } else np = ins.data;
+    S.periods.push(np); S.periods.sort((a, b) => (a.start_date < b.start_date ? -1 : 1));
+  }
+  let nItems = S.all.items.filter((x) => x.period_id === np.id);
+  if (!nItems.length) {
+    const src = S.all.items.filter((x) => x.period_id === p.id);
+    const { data, error } = await sb.from('budget_items').insert(src.map((x) => ({ period_id: np.id, kind: x.kind, name: x.name, is_custom: x.is_custom, amount: x.amount, sort: x.sort }))).select();
+    if (error) throw error;
+    S.all.items.push(...data); nItems = data;
+  }
+  return np;
+}
+async function carryOver(p, ids) {
+  const x = periodStats(p), np = await nextPeriodOf(p);
+  let n = 0;
+  for (const r of x.carryable.filter((c) => ids.includes(c.x.id))) {
+    let t = S.all.items.find((y) => y.period_id === np.id && y.kind === r.x.kind && y.name === r.x.name);
+    if (!t) {
+      const ins = await sb.from('budget_items').insert({ period_id: np.id, kind: r.x.kind, name: r.x.name, is_custom: r.x.is_custom, amount: 0, sort: r.x.sort }).select().single();
+      if (ins.error) throw ins.error; t = ins.data; S.all.items.push(t);
+    }
+    const u1 = await sb.from('budget_items').update({ carry_in: Number(t.carry_in || 0) + r.left }).eq('id', t.id);
+    if (u1.error) throw u1.error; t.carry_in = Number(t.carry_in || 0) + r.left;
+    const u2 = await sb.from('budget_items').update({ carried_out: r.left }).eq('id', r.x.id);
+    if (u2.error) throw u2.error; r.x.carried_out = r.left; n++;
+  }
+  if (S.period && (S.period.id === np.id || S.period.id === p.id)) await loadItems();
+  return n;
+}
+async function undoCarry(p, itemId) {
+  const src = S.all.items.find((y) => y.id === itemId); if (!src) return;
+  const d = parseYmd(p.end_date); d.setDate(d.getDate() + 1);
+  const np = S.periods.find((x) => x.start_date === ymd(d));
+  const t = np && S.all.items.find((y) => y.period_id === np.id && y.kind === src.kind && y.name === src.name);
+  const amt = Number(src.carried_out || 0);
+  if (t) {
+    const v = Math.max(0, Number(t.carry_in || 0) - amt);
+    const u = await sb.from('budget_items').update({ carry_in: v }).eq('id', t.id); if (u.error) throw u.error; t.carry_in = v;
+  }
+  const u2 = await sb.from('budget_items').update({ carried_out: 0 }).eq('id', src.id); if (u2.error) throw u2.error; src.carried_out = 0;
+  if (S.period && np && (S.period.id === np.id || S.period.id === p.id)) await loadItems();
+}
+
 function settingsSheet() {
   const p = S.profile;
   openSheet(`<h3>설정</h3><p class="note" style="margin:0">${esc(S.session.user.email || '')}</p>
@@ -558,13 +686,14 @@ $('#app').addEventListener('click', (e) => {
   if (b.dataset.auth) { S.authMode = b.dataset.auth; render(); }
   else if (b.id === 'reset') doReset();
   else if (b.id === 'retry') { S.view = 'boot'; render(); start(); }
-  else if (b.dataset.tab) { S.tab = b.dataset.tab; render(); window.scrollTo(0, 0); }
+  else if (b.dataset.tab) { S.tab = b.dataset.tab; if (S.tab === 'history') S.all = null; render(); window.scrollTo(0, 0); }
   else if (b.id === 'pprev') goPeriod(-1);
   else if (b.id === 'pnext') goPeriod(1);
   else if (b.dataset.xtab) { S.xtab = b.dataset.xtab; render(); }
   else if (b.dataset.day) { S.day = b.dataset.day; render(); }
   else if (b.id === 'addexp') txSheet({ type: 'expense', date: S.day });
   else if (b.dataset.addtx) txSheet({ type: 'income', itemId: b.dataset.addtx });
+  else if (b.dataset.hist) histSheet(b.dataset.hist);
   else if (b.dataset.tx) { const t = S.tx.find((x) => x.id === b.dataset.tx); if (t) txSheet({ type: t.type, tx: t }); }
   else if (b.dataset.btab) { S.btab = b.dataset.btab; render(); }
   else if (b.dataset.ksub) { S.ksub = b.dataset.ksub; render(); }
@@ -594,7 +723,7 @@ sb.auth.onAuthStateChange((ev, session) => {
   S.session = session;
   if (uid === lastUid) return;
   lastUid = uid;
-  if (!session) { Object.assign(S, { profile: null, period: null, periods: [], cur: null, items: [], tx: [], day: null, view: 'auth', tab: 'budget' }); render(); return; }
+  if (!session) { Object.assign(S, { all: null, profile: null, period: null, periods: [], cur: null, items: [], tx: [], day: null, view: 'auth', tab: 'budget' }); render(); return; }
   setTimeout(afterLogin, 0);
 });
 start();

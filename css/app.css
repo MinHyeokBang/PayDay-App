@@ -118,3 +118,15 @@ nav.tabs button[aria-current=page]{color:var(--acc);font-weight:600}
 .chips.pick button[aria-pressed=true]{border-color:var(--acc);background:var(--accs);color:var(--acc);font-weight:600}
 .amt{font-family:Spectral,Georgia,serif;font-size:30px!important;text-align:right;min-height:60px!important}
 .btn.dan{color:var(--bad);flex:none;width:auto}
+/* 3단계: 기록보기 */
+.card{display:grid;gap:8px;width:100%;text-align:left;border:1px solid var(--line);border-radius:16px;background:var(--card);padding:14px 16px;margin-top:12px}
+.card .ch{display:flex;align-items:center;flex-wrap:wrap;gap:4px}.card .ch b{font-size:16px;margin-right:4px}
+.card .cg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.card .cg small{display:block;font-size:12px;color:var(--mute)}.card .cg .num{font-size:17px;white-space:nowrap}
+.card .cf{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--mute)}
+.cc{color:var(--acc);font-weight:600}.cd{color:var(--ok)}
+.hl{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px 12px;border-top:1px solid var(--line)}
+.hl:first-child{border-top:0}.hl .nm{font-weight:500;overflow:hidden;text-overflow:ellipsis}.hl small{display:block;font-size:12px;font-weight:400;color:var(--mute)}
+.hl .num{text-align:right;white-space:nowrap}
+.ck{width:22px;height:22px;accent-color:var(--acc);margin:0}
+.lnk{border:0;background:none;color:var(--acc);padding:0;font-size:12px;text-decoration:underline;min-height:24px}
