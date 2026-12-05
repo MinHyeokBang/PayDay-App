@@ -130,3 +130,5 @@ nav.tabs button[aria-current=page]{color:var(--acc);font-weight:600}
 .hl .num{text-align:right;white-space:nowrap}
 .ck{width:22px;height:22px;accent-color:var(--acc);margin:0}
 .lnk{border:0;background:none;color:var(--acc);padding:0;font-size:12px;text-decoration:underline;min-height:24px}
+.fxbox{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--soft)}
+.tx small.fx,.row small.fx{color:var(--acc)}

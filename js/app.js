@@ -10,9 +10,13 @@ const KINDS = {
   income:   { label: '수입',     presets: ['급여', '부업', '이자/배당', '증여'], custom: true },
   fixed:    { label: '고정지출', presets: ['주거/관리비', '통신', '보험', '구독서비스', '교통비'], custom: true },
   variable: { label: '변동지출', presets: ['식비', '외식/배달', '카페/간식', '생활', '쇼핑', '미용', '의료/건강', '문화/여가', '여행', '경조사/선물'], custom: true },
-  saving:   { label: '저축/투자', presets: ['ISA', 'CMA', '연금저축/IRP', '국내주식', '해외주식', 'ETF/펀드', '주택청약', '비상금', '예금', '적금'], custom: false },
+  saving:   { label: '저축/투자', presets: ['ISA', 'CMA', '연금저축/IRP', '국내주식', '해외주식', 'ETF/펀드', '주택청약', '비상금', '예금', '적금', '외화'], custom: false },
 };
 const CUSTOM_MAX = 10;
+/* 외화: [코드, 이름, 기호, 소수 자릿수] */
+const CURRENCIES = [['USD', '미국 달러', '$', 2], ['JPY', '일본 엔', '¥', 0], ['EUR', '유로', '€', 2], ['CNY', '중국 위안', '元', 2], ['AUD', '호주 달러', 'A$', 2],
+  ['CAD', '캐나다 달러', 'C$', 2], ['GBP', '영국 파운드', '£', 2], ['HKD', '홍콩 달러', 'HK$', 2], ['TWD', '대만 달러', 'NT$', 0], ['VND', '베트남 동', '₫', 0]];
+const CUR = Object.fromEntries(CURRENCIES.map((c) => [c[0], c]));
 const COLORS = { fixed: ['#d9773f', '#e8955f', '#c2571a', '#f0b285', '#a8470f'], variable: ['#20a37f', '#3dbb94', '#0f8a6a', '#62cfaa', '#8adfc1', '#167358'], saving: ['#7a3fb3', '#9b67cf', '#5c2a8f', '#b893de'] };
 
 /* ---------- 유틸 ---------- */
@@ -372,10 +376,28 @@ function defaultDay() {
   const t = ymd(new Date());
   return t >= S.period.start_date && t <= S.period.end_date ? t : S.period.start_date;
 }
+/** 100$ (132,104₩, 26/12/04 기준) */
+function fxText(t) {
+  const c = CUR[t.currency]; if (!c || !t.fx_amount) return '';
+  const fd = t.fx_date ? parseYmd(t.fx_date) : parseYmd(t.date);
+  const f = Number(t.fx_amount).toLocaleString('ko-KR', { maximumFractionDigits: c[3] });
+  return `${f}${c[2]} (${won(t.amount)}₩, ${String(fd.getFullYear()).slice(2)}/${pad(fd.getMonth() + 1)}/${pad(fd.getDate())} 기준)`;
+}
+/** 환율 조회 (Frankfurter, 키 불필요). 실패하면 null */
+const fxCache = {};
+async function fetchRate(code, date) {
+  const k = code + date; if (fxCache[k]) return fxCache[k];
+  try {
+    const r = await fetch(`https://api.frankfurter.dev/v2/rate/${code}/KRW?date=${date}`);
+    if (!r.ok) return null;
+    const j = await r.json(); if (!(j && j.rate > 0)) return null;
+    return (fxCache[k] = { rate: Number(j.rate), date: j.date || date });
+  } catch (e) { return null; }
+}
 function txRow(t) {
   const it = itemOf(t.item_id), d = parseYmd(t.date);
   return `<button class="tx" type="button" data-tx="${esc(t.id)}">
-    <span class="nm">${esc(it ? it.name : '삭제된 항목')}<small>${S.tab === 'income' ? `${d.getMonth() + 1}/${d.getDate()} · ` : ''}${esc(t.memo || (it ? KINDS[it.kind].label : ''))}</small></span>
+    <span class="nm">${esc(it ? it.name : '삭제된 항목')}<small>${S.tab === 'income' ? `${d.getMonth() + 1}/${d.getDate()} · ` : ''}${esc(t.memo || (it ? KINDS[it.kind].label : ''))}</small>${t.currency ? `<small class="fx">${esc(fxText(t))}</small>` : ''}</span>
     <span class="num">${t.type === 'income' ? '+' : '−'}${won(t.amount)}</span></button>`;
 }
 
@@ -455,30 +477,66 @@ function txSheet({ type, itemId = null, date = null, tx = null }) {
   if (!chips) { toast(`예산안에 ${type === 'income' ? '수입' : '지출'} 항목을 먼저 추가해 주세요`); return; }
   openSheet(`<h3>${tx ? '기록 고치기' : type === 'income' ? '수입 기록' : '지출 기록'}</h3>
     <form id="txf" novalidate>
-      <div class="fl"><label for="tamt">금액 (12000+4500처럼 더해서 적어도 돼요)</label><input class="f amt num" id="tamt" inputmode="numeric" autocomplete="off" value="${tx ? won(tx.amount) : ''}" placeholder="0"></div>
+      <div class="fl"><label for="tcur">통화</label><select class="f" id="tcur"><option value="">원화 (₩)</option>${CURRENCIES.map((c) => `<option value="${c[0]}" ${tx && tx.currency === c[0] ? 'selected' : ''}>${c[1]} (${c[0]})</option>`).join('')}</select></div>
+      <div class="fl"><label for="tamt" id="tamtl">금액 (12000+4500처럼 더해서 적어도 돼요)</label><input class="f amt num" id="tamt" inputmode="decimal" autocomplete="off" value="${tx ? (tx.currency ? String(Number(tx.fx_amount)) : won(tx.amount)) : ''}" placeholder="0"></div>
+      <div class="fxbox" id="fxbox" hidden><p class="note" id="fxinfo" style="margin:0 0 8px">환율을 불러오는 중…</p>
+        <label for="tkrw" class="note" style="margin:0">원화 금액 (은행에서 실제 낸 돈으로 고칠 수 있어요)</label><input class="f num" id="tkrw" inputmode="numeric" style="margin-top:6px;text-align:right" value="${tx && tx.currency ? won(tx.amount) : ''}" placeholder="0"></div>
       ${chips}
       <div class="fl"><label for="tdate">날짜</label><input class="f" type="date" id="tdate" value="${d0}" min="${S.period.start_date}" max="${S.period.end_date}"></div>
       <div class="fl"><label for="tmemo">메모</label><input class="f" id="tmemo" maxlength="100" value="${esc(tx ? tx.memo || '' : '')}" placeholder="${type === 'income' ? '예: 12월 급여' : '예: 점심, 다이소'}"></div>
       <div class="err" id="terr" role="alert"></div>
       <div class="btns"><button class="btn pri" type="submit" id="tsave">${tx ? '고치기' : '저장'}</button>${tx ? '<button class="btn dan" type="button" id="tdel">삭제</button>' : ''}</div>
     </form>`, (r) => {
-    const amt = $('#tamt', r), err = $('#terr', r);
+    const amt = $('#tamt', r), err = $('#terr', r), cur = $('#tcur', r), krw = $('#tkrw', r), box = $('#fxbox', r), info = $('#fxinfo', r);
+    let fx = tx && tx.currency ? { rate: Number(tx.fx_rate), date: tx.fx_date } : null, manual = !!(tx && tx.currency), seq = 0;
     if (!tx) setTimeout(() => amt.focus(), 250);
-    amt.addEventListener('input', () => { err.textContent = ''; });
+    const fxAmt = () => { const v = parseFloat(amt.value.replace(/[,\s]/g, '')); return v > 0 ? v : 0; };
+    const showFx = () => {
+      const c = CUR[cur.value]; if (!c) return;
+      if (!fx) { info.textContent = '환율을 불러오지 못했어요. 원화 금액을 직접 적어 주세요.'; return; }
+      const fd = parseYmd(fx.date);
+      info.textContent = `1${c[2]} = ${fx.rate.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원 (${fd.getMonth() + 1}/${fd.getDate()} 기준)`;
+      if (!manual && fxAmt()) krw.value = won(fxAmt() * fx.rate);
+    };
+    const refreshFx = async () => {
+      const code = cur.value; box.hidden = !code;
+      $('#tamtl', r).textContent = code ? `외화 금액 (${CUR[code][1]})` : '금액 (12000+4500처럼 더해서 적어도 돼요)';
+      if (!code) return;
+      const n = ++seq; info.textContent = '환율을 불러오는 중…';
+      const got = await fetchRate(code, $('#tdate', r).value || d0);
+      if (n !== seq) return; fx = got; showFx();
+    };
+    cur.addEventListener('change', () => { manual = false; refreshFx(); });
+    $('#tdate', r).addEventListener('change', () => { if (cur.value) { manual = false; refreshFx(); } });
+    krw.addEventListener('input', () => { manual = true; err.textContent = ''; });
+    amt.addEventListener('input', () => { err.textContent = ''; if (cur.value) showFx(); });
+    if (tx && tx.currency) { box.hidden = false; $('#tamtl', r).textContent = `외화 금액 (${CUR[tx.currency] ? CUR[tx.currency][1] : tx.currency})`; showFx(); }
     r.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => { pick = b.dataset.pick; r.querySelectorAll('[data-pick]').forEach((x) => x.setAttribute('aria-pressed', x === b)); err.textContent = ''; }; });
     $('#txf', r).onsubmit = async (e) => {
       e.preventDefault();
-      const raw = amt.value.replace(/[,\s원]/g, '');
-      const v = /^\d+(\+\d+)*$/.test(raw) ? raw.split('+').reduce((a, x) => a + parseInt(x, 10), 0) : NaN;
-      if (!(v > 0)) { err.textContent = '금액을 숫자로 적어 주세요'; return; }
+      const code = cur.value;
+      let v, extra = {};
+      if (code) {
+        const f = fxAmt(); if (!f) { err.textContent = '외화 금액을 숫자로 적어 주세요'; return; }
+        v = parseAmt(krw.value); if (!(v > 0)) { err.textContent = '원화 금액을 적어 주세요'; return; }
+        extra = { currency: code, fx_amount: f, fx_rate: Math.round(v / f * 1e6) / 1e6, fx_date: fx ? fx.date : ($('#tdate', r).value || d0) };
+      } else {
+        const raw = amt.value.replace(/[,\s원]/g, '');
+        v = /^\d+(\+\d+)*$/.test(raw) ? raw.split('+').reduce((a, x) => a + parseInt(x, 10), 0) : NaN;
+        if (!(v > 0)) { err.textContent = '금액을 숫자로 적어 주세요'; return; }
+        if (tx && tx.currency) extra = { currency: null, fx_amount: null, fx_rate: null, fx_date: null };
+      }
       if (!pick) { err.textContent = '항목을 골라 주세요'; return; }
       const dt = $('#tdate', r).value || d0;
       if (dt < S.period.start_date || dt > S.period.end_date) { err.textContent = '이 기간 안의 날짜를 골라 주세요'; return; }
-      const row = { amount: v, item_id: pick, date: dt, memo: $('#tmemo', r).value.trim() || null };
+      const row = { amount: v, item_id: pick, date: dt, memo: $('#tmemo', r).value.trim() || null, ...extra };
       $('#tsave', r).disabled = true;
       const res = tx ? await sb.from('transactions').update(row).eq('id', tx.id).select().single()
         : await sb.from('transactions').insert({ ...row, type, period_id: S.period.id }).select().single();
-      if (res.error) { err.textContent = fail(res.error); $('#tsave', r).disabled = false; return; }
+      if (res.error) {
+        err.textContent = /currency|fx_|column|schema cache/i.test(res.error.message || '') ? '외화 기능용 SQL(002_fx.sql)을 Supabase에서 먼저 실행해 주세요' : fail(res.error);
+        $('#tsave', r).disabled = false; return;
+      }
       if (tx) Object.assign(tx, res.data); else S.tx.push(res.data);
       S.tx.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
       if (type === 'expense') S.day = dt;
