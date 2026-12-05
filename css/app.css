@@ -106,13 +106,12 @@ nav.tabs button[aria-current=page]{color:var(--acc);font-weight:600}
 .bar i.t-ok,.bar i.t-warn,.bar i.t-risk,.bar i.t-over,.bar i.t-save,.bar i.t-none{background:var(--t)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--mute);margin:8px 0 0}
 .legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:4px;background:var(--t)}
-.cal{border:1px solid var(--line);border-radius:14px;padding:8px;background:var(--card)}
-.cal .dow,.cal .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.cal{border:1px solid var(--line);border-radius:14px;padding:6px 4px;background:var(--card)}
+.cal .dow,.cal .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
 .cal .dow span{text-align:center;font-size:12px;color:var(--mute);padding:2px 0 6px}
 .day{min-height:52px;border:0;border-radius:10px;background:none;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:6px 0 4px;gap:2px}
 .day b{font-weight:500;font-size:14px}.day.sun b{color:var(--bad)}
-.day i{font-style:normal;font-family:Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;font-size:11px;font-weight:500;letter-spacing:-.03em;color:var(--acc);white-space:nowrap;max-width:100%;overflow:hidden}
-.day i.xs{font-family:Spectral,Georgia,serif;font-size:10px;font-weight:500;letter-spacing:-.04em}
+.day i{font-style:normal;font-family:Inter,system-ui,sans-serif;font-size:9.5px;font-weight:500;letter-spacing:-.04em;color:var(--acc);white-space:nowrap;max-width:100%;overflow:hidden}
 .day.today b{background:var(--accs);border-radius:8px;padding:0 6px}
 .day.sel{background:var(--acc)}.day.sel b,.day.sel i{color:#fff}.day.sel.today b{background:none}
 .chips.pick button{border-style:solid}

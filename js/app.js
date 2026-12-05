@@ -285,9 +285,9 @@ function vMain() {
   const body = S.tab === 'budget' ? vBudget() : S.tab === 'income' ? vIncome() : S.tab === 'expense' ? vExpense() : vHistory();
   const i = S.periods.findIndex((x) => x.id === S.period.id), past = S.period.id !== (S.cur && S.cur.id);
   return `<div class="wrap">
-    <header class="top"><button class="ib" type="button" id="pprev" aria-label="이전 기간" ${i <= 0 ? 'disabled' : ''}>‹</button>
+    <header class="top">${S.periods.length > 1 ? `<button class="ib" type="button" id="pprev" aria-label="이전 기간" ${i <= 0 ? 'disabled' : ''}>‹</button>` : ''}
       <h1>${esc(S.profile.nickname)}님의 ${past ? '지난 ' : ''}예산<small>${md(s)} ~ ${md(e)}</small></h1>
-      <button class="ib" type="button" id="pnext" aria-label="다음 기간" ${i >= S.periods.length - 1 ? 'disabled' : ''}>›</button>
+      ${S.periods.length > 1 ? `<button class="ib" type="button" id="pnext" aria-label="다음 기간" ${i >= S.periods.length - 1 ? 'disabled' : ''}>›</button>` : ''}
       <button class="ib" id="gear" type="button" aria-label="설정">⚙</button></header>
     <main>${body}</main></div>
     <nav class="tabs"><div>${TABS.map(([k, l, p]) => `<button type="button" data-tab="${k}" aria-current="${S.tab === k ? 'page' : 'false'}"><svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>${l}</button>`).join('')}</div></nav>`;
@@ -437,7 +437,7 @@ function vCalendar() {
   const cells = Array.from({ length: lead }, () => '<span></span>').concat(days.map((d, i) => {
     const k = ymd(d), v = byDay[k] || 0, lab = (i === 0 || d.getDate() === 1) ? `${d.getMonth() + 1}/${d.getDate()}` : d.getDate();
     return `<button type="button" class="day${k === S.day ? ' sel' : ''}${k === today ? ' today' : ''}${d.getDay() === 0 ? ' sun' : ''}" data-day="${k}" aria-label="${d.getMonth() + 1}월 ${d.getDate()}일 지출 ${won(v)}원">
-      <b>${lab}</b>${v ? `<i class="num${won(v).length > 6 ? ' xs' : ''}">${won(v)}</i>` : ''}</button>`;
+      <b>${lab}</b>${v ? `<i>${v >= 1e7 ? `${(v / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}만` : won(v)}</i>` : ''}</button>`;
   })).join('');
   const sel = parseYmd(S.day), list = S.tx.filter((t) => t.type === 'expense' && t.date === S.day);
   const sum = list.reduce((a, t) => a + Number(t.amount), 0);
