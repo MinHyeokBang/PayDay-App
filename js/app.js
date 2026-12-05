@@ -147,7 +147,10 @@ async function saveOnboard(e) {
   $('#ogo').disabled = true;
   const { data, error } = await sb.from('profiles').upsert({ user_id: S.session.user.id, nickname, cycle_day }).select().single();
   if (error) { err.textContent = fail(error); $('#ogo').disabled = false; return; }
-  S.profile = data; await loadPeriod();
+  S.profile = data;
+  await loadOpening();
+  if (!S.opening.length && !S.openingMissing) { S.view = 'assets'; render(); return; }
+  await loadPeriod();
 }
 
 /* ---------- 기간 · 예산 데이터 ---------- */
@@ -560,7 +563,91 @@ function txSheet({ type, itemId = null, date = null, tx = null }) {
 
 /* ---------- 3단계: 기록보기 · 이월 ---------- */
 /** 모든 기간의 예산 항목·기록을 불러와 기간별로 묶음 */
+/* ---------- 시작 자산 ---------- */
+async function loadOpening() {
+  const { data, error } = await sb.from('opening_assets').select('*').order('created_at');
+  S.openingMissing = !!error; S.opening = error ? [] : (data || []);
+}
+const ASSET_NAMES = KINDS.saving.presets;
+function assetFormHtml() {
+  const by = Object.fromEntries((S.opening || []).map((x) => [x.name, x]));
+  const custom = (S.opening || []).filter((x) => !ASSET_NAMES.includes(x.name));
+  const fx = by['외화'];
+  const row = (n) => n === '외화' ? `<div class="ar fx" data-oa="외화"><span class="nm">외화</span>
+      <div class="fxr"><select class="f" data-ocur aria-label="외화 통화"><option value="">통화 선택</option>${CURRENCIES.map((c) => `<option value="${c[0]}" ${fx && fx.currency === c[0] ? 'selected' : ''}>${c[1]}</option>`).join('')}</select>
+      <input class="f num" data-money data-ofx inputmode="decimal" placeholder="외화 금액" aria-label="외화 금액" value="${fx && fx.fx_amount ? Number(fx.fx_amount).toLocaleString('en-US', { maximumFractionDigits: 4 }) : ''}"></div>
+      <input class="f num" data-money data-oamt inputmode="numeric" placeholder="원화 금액" aria-label="외화 원화 금액" value="${fx && fx.amount ? won(fx.amount) : ''}"><small class="note" data-ofxinfo></small></div>`
+    : `<div class="ar" data-oa="${esc(n)}"><span class="nm">${esc(n)}</span><input class="f num" data-money data-oamt inputmode="numeric" placeholder="0" aria-label="${esc(n)} 금액" value="${by[n] && by[n].amount ? won(by[n].amount) : ''}"></div>`;
+  const crow = (x) => `<div class="ar" data-oa=""><input class="f" data-oname maxlength="30" placeholder="자산 이름 (예: 입출금 통장)" value="${esc(x ? x.name : '')}" aria-label="자산 이름"><input class="f num" data-money data-oamt inputmode="numeric" placeholder="0" aria-label="금액" value="${x && x.amount ? won(x.amount) : ''}"></div>`;
+  return `<div class="list" id="oalist">${ASSET_NAMES.map(row).join('')}${custom.map(crow).join('')}</div>
+    <button class="btn" type="button" id="oaadd" style="margin-top:8px">+ 기타 자산 추가 (예: 입출금 통장, 코인)</button>
+    <template id="oatpl">${crow(null)}</template>`;
+}
+function bindAssetForm(r) {
+  const fxRow = r.querySelector('[data-oa="외화"]'), info = fxRow.querySelector('[data-ofxinfo]');
+  let manual = !!(S.opening || []).find((x) => x.name === '외화' && x.amount);
+  const upd = async () => {
+    const code = fxRow.querySelector('[data-ocur]').value, f = parseFloat(fxRow.querySelector('[data-ofx]').value.replace(/,/g, ''));
+    if (!code || !(f > 0)) { info.textContent = ''; return; }
+    const got = await fetchRate(code, ymd(new Date()));
+    if (!got) { info.textContent = '환율을 불러오지 못했어요. 원화 금액을 직접 적어 주세요.'; return; }
+    info.textContent = `오늘 환율 1${CUR[code][2]} = ${got.rate.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원으로 계산했어요`;
+    if (!manual) fxRow.querySelector('[data-oamt]').value = won(f * got.rate);
+  };
+  fxRow.querySelector('[data-ocur]').addEventListener('change', () => { manual = false; upd(); });
+  fxRow.querySelector('[data-ofx]').addEventListener('input', () => { manual = false; upd(); });
+  fxRow.querySelector('[data-oamt]').addEventListener('input', () => { manual = true; });
+  $('#oaadd', r).onclick = () => {
+    const n = r.querySelectorAll('[data-oname]').length;
+    if (n >= CUSTOM_MAX) { toast('기타 자산은 최대 10개까지예요'); return; }
+    $('#oalist', r).insertAdjacentHTML('beforeend', $('#oatpl', r).innerHTML);
+    const last = [...r.querySelectorAll('[data-oname]')].pop(); if (last) last.focus();
+  };
+}
+/** 폼 내용을 저장: 금액 있는 항목은 추가/수정, 비운 항목은 삭제 */
+async function saveAssetForm(r) {
+  const rows = [], seen = new Set();
+  for (const el of r.querySelectorAll('[data-oa]')) {
+    const name = (el.dataset.oa || (el.querySelector('[data-oname]') || {}).value || '').trim().slice(0, 30);
+    const amount = parseAmt(el.querySelector('[data-oamt]').value);
+    if (Number.isNaN(amount)) throw new Error(`${name || '기타 자산'} 금액을 숫자로 적어 주세요`);
+    if (!name || !amount) continue;
+    if (seen.has(name)) throw new Error(`'${name}' 이름이 두 번 있어요`);
+    seen.add(name);
+    const row = { name, amount, currency: null, fx_amount: null, as_of: ymd(new Date()) };
+    if (name === '외화') { const c = el.querySelector('[data-ocur]').value, f = parseFloat(el.querySelector('[data-ofx]').value.replace(/,/g, '')); if (c && f > 0) { row.currency = c; row.fx_amount = f; } }
+    rows.push(row);
+  }
+  if (rows.length) { const { error } = await sb.from('opening_assets').upsert(rows, { onConflict: 'user_id,name' }); if (error) throw error; }
+  const gone = (S.opening || []).filter((x) => !seen.has(x.name));
+  for (const x of gone) { const { error } = await sb.from('opening_assets').delete().eq('id', x.id); if (error) throw error; }
+  await loadOpening();
+}
+const assetErr = (e) => (/opening_assets|schema cache|relation/i.test((e && e.message) || '') ? '시작 자산용 SQL(003_opening_assets.sql)을 Supabase에서 먼저 실행해 주세요' : (e && /금액을|이름이/.test(e.message) ? e.message : fail(e)));
+function vAssetsPage() {
+  return `<main class="auth">
+    <h1 class="brand" style="font-size:30px">이미 모아 둔 자산이 있나요?</h1>
+    <p class="tag">지금 갖고 있는 금액을 적어 두면 기록보기에서 총자산으로 함께 보여줘요. 나중에 설정에서 언제든 고칠 수 있어요.</p>
+    <form id="oaf" novalidate>${assetFormHtml()}<div class="err" id="oaerr" role="alert"></div>
+      <button class="btn pri" type="submit" id="oago" style="margin-top:12px">저장하고 시작하기</button></form>
+    <button class="btn" type="button" id="oaskip" style="margin-top:8px;border:0;background:none;color:var(--mute)">건너뛰기</button>
+  </main>`;
+}
+function assetsSheet() {
+  if (S.openingMissing) { toast('시작 자산용 SQL(003_opening_assets.sql)을 Supabase에서 먼저 실행해 주세요'); return; }
+  openSheet(`<h3>시작 자산</h3><p class="note" style="margin:0 0 10px">앱을 쓰기 전에 이미 모아 둔 자산이에요. 금액을 지우면 목록에서 빠져요.</p>
+    <form id="oaf2" novalidate>${assetFormHtml()}<div class="err" id="oaerr2" role="alert"></div><button class="btn pri" type="submit" style="margin-top:12px">저장</button></form>`, (r) => {
+    bindAssetForm(r);
+    $('#oaf2', r).onsubmit = async (e) => {
+      e.preventDefault();
+      try { await saveAssetForm(r); closeSheet(); S.all = null; render(); toast('시작 자산을 저장했어요'); }
+      catch (x) { $('#oaerr2', r).textContent = assetErr(x); }
+    };
+  });
+}
+
 async function loadAll() {
+  await loadOpening();
   const [a, b] = await Promise.all([sb.from('budget_items').select('*'), sb.from('transactions').select('*')]);
   if (a.error) throw a.error; if (b.error) throw b.error;
   await loadPeriods();
@@ -584,13 +671,23 @@ function vHistory() {
     return '<div class="soon">기록을 불러오는 중…</div>';
   }
   const stats = S.periods.slice().reverse().map(periodStats).filter((x) => !x.empty);
-  if (!stats.length) return '<div class="soon"><b>아직 기록이 없어요</b>예산안을 쓰고 지출을 기록하면 기간별로 여기에 쌓여요.</div>';
+  const opening = (S.opening || []).reduce((a, x) => a + Number(x.amount), 0);
+  if (!stats.length && !opening) return '<div class="soon"><b>아직 기록이 없어요</b>예산안을 쓰고 지출을 기록하면 기간별로 여기에 쌓여요.<br><br><button class="btn" type="button" id="oaedit" style="width:auto">이미 모아 둔 자산 입력하기</button></div>';
   const done = stats.filter((x) => x.ended && x.inc);
   const rate = done.length ? done.reduce((a, x) => a + (x.inc - x.expU) / x.inc, 0) / done.length : null;
   const totalSave = stats.reduce((a, x) => a + x.savU, 0);
-  return `<section class="hero"><div class="lbl">지금까지 저축·투자한 돈</div>
-    <div class="big num">${won(totalSave)}<span> 원</span></div>
-    <div class="lbl">${stats.length}개 기간${rate != null ? ` · 끝난 기간 평균 저축률 ${Math.round(rate * 100)}%` : ''}</div></section>
+  const byName = {};
+  for (const x of S.opening || []) byName[x.name] = { start: Number(x.amount), add: 0, o: x };
+  const itemName = Object.fromEntries(S.all.items.filter((x) => x.kind === 'saving').map((x) => [x.id, x.name]));
+  for (const t of S.all.tx) { const n = itemName[t.item_id]; if (!n) continue; (byName[n] = byName[n] || { start: 0, add: 0 }).add += Number(t.amount); }
+  const names = Object.keys(byName).sort((a, b) => (byName[b].start + byName[b].add) - (byName[a].start + byName[a].add));
+  return `<section class="hero"><div class="lbl">총 자산 (시작 자산 + 앱에서 저축·투자)</div>
+    <div class="big num">${won(opening + totalSave)}<span> 원</span></div>
+    <div class="lbl">시작 자산 ${won(opening)}원 · 저축·투자 ${won(totalSave)}원${rate != null ? ` · 평균 저축률 ${Math.round(rate * 100)}%` : ''}</div></section>
+    ${names.length ? `<h2>자산별<em><button type="button" class="lnk" id="oaedit">시작 자산 수정</button></em></h2><div class="list">${names.map((n) => { const v = byName[n]; return `<div class="st"><span class="nm">${esc(n)}${v.o && v.o.currency ? `<small> ${esc(fxText({ currency: v.o.currency, fx_amount: v.o.fx_amount, amount: v.o.amount, fx_date: v.o.as_of, date: v.o.as_of }))}</small>` : ''}</span><span class="num">${won(v.start + v.add)}<small>${v.start ? ` 시작 ${won(v.start)}` : ''}${v.add ? ` + 저축 ${won(v.add)}` : ''}</small></span></div>`; }).join('')}</div>`
+      : `<p class="note"><button type="button" class="lnk" id="oaedit">이미 모아 둔 자산 입력하기</button></p>`}
+    <p class="note">이자·배당·평가액 변동은 아직 반영되지 않아요.</p>
+    ${stats.length ? '<h2>기간별 기록</h2>' : ''}
     ${stats.map((x) => {
       const s = parseYmd(x.p.start_date), e = parseYmd(x.p.end_date), [c, l] = tier(x.expU, x.expB);
       const can = x.ended ? x.carryable.reduce((a, r) => a + r.left, 0) : 0;
@@ -695,7 +792,9 @@ function settingsSheet() {
         <p class="note">바꾸면 다음 기간부터 적용돼요. 지금 기간은 그대로예요.</p></div>
       <div class="err" id="serr"></div>
       <button class="btn pri" type="submit">저장</button></form>
-    <button class="btn" id="out" type="button" style="margin-top:20px">로그아웃</button>`, (r) => {
+    <button class="btn" id="oaset" type="button" style="margin-top:20px">시작 자산 입력·수정</button>
+    <button class="btn" id="out" type="button" style="margin-top:8px">로그아웃</button>`, (r) => {
+    $('#oaset', r).onclick = () => { closeSheet(); setTimeout(assetsSheet, 250); };
     $('#out', r).onclick = async () => { closeSheet(); await sb.auth.signOut(); };
     $('#sf', r).onsubmit = async (e) => {
       e.preventDefault();
@@ -713,6 +812,7 @@ function render() {
   const app = $('#app');
   if (S.view === 'auth') app.innerHTML = vAuth();
   else if (S.view === 'onboard') app.innerHTML = vOnboard();
+  else if (S.view === 'assets') { app.innerHTML = vAssetsPage(); bindAssetForm(app); }
   else if (S.view === 'main') app.innerHTML = vMain();
   else if (S.view === 'error') app.innerHTML = `<main class="auth"><h1 class="brand" style="font-size:28px">앗</h1><p>${esc(S.err)}</p><button class="btn pri" type="button" id="retry">다시 시도</button></main>`;
   else app.innerHTML = '<div class="boot">PayDay 불러오는 중…</div>';
@@ -720,6 +820,10 @@ function render() {
 document.addEventListener('submit', (e) => {
   if (e.target.id === 'authf') doAuth(e);
   else if (e.target.id === 'obf') saveOnboard(e);
+  else if (e.target.id === 'oaf') {
+    e.preventDefault(); const btn = $('#oago'); btn.disabled = true;
+    saveAssetForm(e.target).then(loadPeriod).catch((x) => { $('#oaerr').textContent = assetErr(x); btn.disabled = false; });
+  }
 });
 document.addEventListener('change', (e) => {
   const t = e.target;
@@ -780,6 +884,8 @@ $('#app').addEventListener('click', (e) => {
   else if (b.id === 'addc') customSheet(S.btab === 'income' ? 'income' : S.ksub);
   else if (b.dataset.del) delItem(b.dataset.del);
   else if (b.id === 'gear') settingsSheet();
+  else if (b.id === 'oaedit') assetsSheet();
+  else if (b.id === 'oaskip') loadPeriod();
 });
 
 async function afterLogin() {
@@ -802,7 +908,7 @@ sb.auth.onAuthStateChange((ev, session) => {
   S.session = session;
   if (uid === lastUid) return;
   lastUid = uid;
-  if (!session) { Object.assign(S, { all: null, profile: null, period: null, periods: [], cur: null, items: [], tx: [], day: null, view: 'auth', tab: 'budget' }); render(); return; }
+  if (!session) { Object.assign(S, { opening: null, openingMissing: false, all: null, profile: null, period: null, periods: [], cur: null, items: [], tx: [], day: null, view: 'auth', tab: 'budget' }); render(); return; }
   setTimeout(afterLogin, 0);
 });
 start();

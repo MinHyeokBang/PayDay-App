@@ -133,3 +133,10 @@ nav.tabs button[aria-current=page]{color:var(--acc);font-weight:600}
 .lnk{border:0;background:none;color:var(--acc);padding:0;font-size:12px;text-decoration:underline;min-height:24px}
 .fxbox{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--soft)}
 .tx small.fx,.row small.fx{color:var(--acc)}
+/* 시작 자산 */
+.ar{display:grid;grid-template-columns:minmax(0,1fr) 140px;gap:8px;align-items:center;padding:8px 10px 8px 14px;border-top:1px solid var(--line)}
+.ar:first-child{border-top:0}.ar .nm{font-weight:500}.ar input{min-height:42px}.ar input.num{text-align:right}
+.ar.fx{grid-template-columns:minmax(0,1fr) 140px}.ar .fxr{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) 140px;gap:8px}
+.ar.fx>[data-oamt]{grid-column:2}.ar.fx small{grid-column:1/-1;margin:0}
+.ar [data-oname]{text-align:left}
+.st .nm small{display:block;font-size:12px;color:var(--acc);overflow:hidden;text-overflow:ellipsis}
