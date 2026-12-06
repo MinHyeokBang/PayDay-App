@@ -26,4 +26,5 @@
 - [x] 회원 탈퇴 (확인 후 계정·데이터 삭제) — supabase/004_delete_account.sql 실행 필요
 - [x] 자산 평가: 외화 자동(오늘 환율), 기간 말 평가액 입력, 원금·수익률 — supabase/005_asset_valuations.sql 실행 필요
 - [x] 기간 정산 화면 (스토리형 5컷, 기간이 끝난 뒤 첫 실행 때 자동 표시)
+- [x] 저축·투자에서 꺼내기 (순저축 계산) — supabase/006_withdraw.sql 실행 필요
 - [ ] 카카오 로그인

@@ -362,7 +362,10 @@ function customSheet(kind) {
 /* ---------- 2단계: 수입 · 지출 ---------- */
 const itemOf = (id) => S.items.find((x) => x.id === id);
 const budgetOf = (x) => Number(x.amount) + Number(x.carry_in || 0);
-const usedOf = (id) => S.tx.filter((t) => t.item_id === id).reduce((a, t) => a + Number(t.amount), 0);
+/** 저축·투자에서 꺼낸 기록(withdraw)은 빼서 순저축으로 계산 */
+const sgn = (t) => (t.type === 'withdraw' ? -1 : 1);
+const cashSgn = (t) => (t.type === 'expense' ? -1 : 1);
+const usedOf = (id) => S.tx.filter((t) => t.item_id === id).reduce((a, t) => a + sgn(t) * Number(t.amount), 0);
 const shortWon = (n) => (n >= 10000 ? `${Math.round(n / 1000) / 10}`.replace(/\.0$/, '') + '만' : won(n));
 const DOW = '일월화수목금토';
 /** 사용률 단계: ~60% 여유, 60~80% 주의, 80~100% 위험, 100% 이상 초과 */
@@ -403,7 +406,7 @@ function txRow(t) {
   const it = itemOf(t.item_id), d = parseYmd(t.date), sv = isSave(t);
   return `<button class="tx" type="button" data-tx="${esc(t.id)}">
     <span class="nm">${esc(it ? it.name : '삭제된 항목')}<small>${S.tab === 'income' ? `${d.getMonth() + 1}/${d.getDate()} · ` : ''}${esc(t.memo || (it ? KINDS[it.kind].label : ''))}</small>${t.currency ? `<small class="fx">${esc(fxText(t))}</small>` : ''}</span>
-    <span class="num${sv ? ' sv' : ''}">${t.type === 'income' ? '+' : sv ? '↗ ' : '−'}${won(t.amount)}</span></button>`;
+    <span class="num${t.type === 'withdraw' ? ' wd' : sv ? ' sv' : ''}">${t.type === 'income' ? '+' : t.type === 'withdraw' ? '꺼냄 ↙ ' : sv ? '↗ ' : '−'}${won(t.amount)}</span></button>`;
 }
 
 function vIncome() {
@@ -434,24 +437,25 @@ function vExpense() {
 function vCalendar() {
   const days = periodDays(), today = ymd(new Date()); S.day = S.day || defaultDay();
   /* 지출과 저축·투자는 따로 합산 (저축은 돈이 자리를 옮긴 것이라 지출에 넣지 않음) */
-  const byDay = {}, svDay = {};
-  for (const t of S.tx) if (t.type === 'expense') { const m = isSave(t) ? svDay : byDay; m[t.date] = (m[t.date] || 0) + Number(t.amount); }
+  const byDay = {}, svDay = {}, wdDay = {};
+  for (const t of S.tx) if (t.type !== 'income') { const m = t.type === 'withdraw' ? wdDay : isSave(t) ? svDay : byDay; m[t.date] = (m[t.date] || 0) + Number(t.amount); }
   const lead = days[0].getDay();
   const cells = Array.from({ length: lead }, () => '<span></span>').concat(days.map((d, i) => {
-    const k = ymd(d), v = byDay[k] || 0, sv = svDay[k] || 0, lab = (i === 0 || d.getDate() === 1) ? `${d.getMonth() + 1}/${d.getDate()}` : d.getDate();
+    const k = ymd(d), v = byDay[k] || 0, sv = (svDay[k] || 0) + (wdDay[k] || 0), lab = (i === 0 || d.getDate() === 1) ? `${d.getMonth() + 1}/${d.getDate()}` : d.getDate();
     return `<button type="button" class="day${k === S.day ? ' sel' : ''}${k === today ? ' today' : ''}${d.getDay() === 0 ? ' sun' : ''}" data-day="${k}" aria-label="${d.getMonth() + 1}월 ${d.getDate()}일 지출 ${won(v)}원${sv ? `, 저축 ${won(sv)}원` : ''}">
       <b>${lab}</b>${v ? `<i>${v >= 1e7 ? `${(v / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}만` : won(v)}</i>` : ''}${sv ? '<s class="svdot" aria-hidden="true"></s>' : ''}</button>`;
   })).join('');
-  const sel = parseYmd(S.day), list = S.tx.filter((t) => t.type === 'expense' && t.date === S.day);
+  const sel = parseYmd(S.day), list = S.tx.filter((t) => t.type !== 'income' && t.date === S.day);
   const sum = list.filter((t) => !isSave(t)).reduce((a, t) => a + Number(t.amount), 0);
-  const ssum = list.filter(isSave).reduce((a, t) => a + Number(t.amount), 0);
-  const tot = Object.values(byDay).reduce((a, b) => a + b, 0), stot = Object.values(svDay).reduce((a, b) => a + b, 0);
-  return `<p class="note" style="text-align:right">이번 기간 지출 <b class="num" style="color:var(--ink)">${won(tot)}원</b>${stot ? ` · 저축·투자 <b class="num sv">${won(stot)}원</b>` : ''}</p>
+  const ssum = list.filter((t) => isSave(t) && t.type === 'expense').reduce((a, t) => a + Number(t.amount), 0);
+  const wsum = list.filter((t) => t.type === 'withdraw').reduce((a, t) => a + Number(t.amount), 0);
+  const tot = Object.values(byDay).reduce((a, b) => a + b, 0), stot = Object.values(svDay).reduce((a, b) => a + b, 0), wtot = Object.values(wdDay).reduce((a, b) => a + b, 0);
+  return `<p class="note" style="text-align:right">이번 기간 지출 <b class="num" style="color:var(--ink)">${won(tot)}원</b>${stot ? ` · 저축·투자 <b class="num sv">${won(stot)}원</b>` : ''}${wtot ? ` · 꺼냄 <b class="num wd">${won(wtot)}원</b>` : ''}</p>
     <div class="cal"><div class="dow">${[...DOW].map((x) => `<span>${x}</span>`).join('')}</div><div class="grid">${cells}</div></div>
-    <h2>${sel.getMonth() + 1}월 ${sel.getDate()}일 ${DOW[sel.getDay()]}요일<em>지출 ${won(sum)}원${ssum ? ` · 저축 ${won(ssum)}원` : ''}</em></h2>
+    <h2>${sel.getMonth() + 1}월 ${sel.getDate()}일 ${DOW[sel.getDay()]}요일<em>지출 ${won(sum)}원${ssum ? ` · 저축 ${won(ssum)}원` : ''}${wsum ? ` · 꺼냄 ${won(wsum)}원` : ''}</em></h2>
     <div class="list">${list.length ? list.map(txRow).join('') : '<div class="empty">이날 지출이 없어요.</div>'}</div>
     <button class="btn pri" type="button" id="addexp" style="margin-top:12px">+ 이날 지출·저축 기록</button>
-    ${stot ? '<p class="note"><s class="svdot" style="position:static;display:inline-block;margin-right:4px"></s>보라 점은 저축·투자한 날이에요. 저축·투자는 지출 합계에 넣지 않아요.</p>' : ''}`;
+    ${stot || wtot ? '<p class="note"><s class="svdot" style="position:static;display:inline-block;margin-right:4px"></s>보라 점은 저축·투자에 넣거나 꺼낸 날이에요. 저축·투자는 지출 합계에 넣지 않아요.</p>' : ''}`;
 }
 function vStatus() {
   const exp = S.items.filter((x) => x.kind === 'fixed' || x.kind === 'variable');
@@ -479,6 +483,7 @@ function vStatus() {
 
 /** 수입·지출 기록 추가/수정 시트 */
 function txSheet({ type, itemId = null, date = null, tx = null }) {
+  let wd = type === 'withdraw'; if (wd) type = 'expense';
   const kinds = type === 'income' ? ['income'] : ['fixed', 'variable', 'saving'];
   let pick = tx ? tx.item_id : itemId;
   const d0 = tx ? tx.date : (date || defaultDay());
@@ -491,6 +496,9 @@ function txSheet({ type, itemId = null, date = null, tx = null }) {
       <div class="fxbox" id="fxbox" hidden><p class="note" id="fxinfo" style="margin:0 0 8px">환율을 불러오는 중…</p>
         <label for="tkrw" class="note" style="margin:0">원화 금액 (은행에서 실제 낸 돈으로 고칠 수 있어요)</label><input class="f num" id="tkrw" data-money inputmode="numeric" style="margin-top:6px;text-align:right" value="${tx && tx.currency ? won(tx.amount) : ''}" placeholder="0"></div>
       ${chips}
+      ${type === 'expense' ? `<div class="fl" id="wdbox" hidden><label>저축·투자</label><div class="seg" role="group" aria-label="넣기 또는 꺼내기">
+        <button type="button" data-wd="0" aria-pressed="${!wd}">넣기 (저축)</button><button type="button" data-wd="1" aria-pressed="${wd}">꺼내기</button></div>
+        <p class="note" id="wdnote" style="margin:4px 0 0"></p></div>` : ''}
       <div class="fl"><label for="tdate">날짜</label><input class="f" type="date" id="tdate" value="${d0}" min="${S.period.start_date}" max="${S.period.end_date}"></div>
       <div class="fl"><label for="tmemo">메모</label><input class="f" id="tmemo" maxlength="100" value="${esc(tx ? tx.memo || '' : '')}" placeholder="${type === 'income' ? '예: 12월 급여' : '예: 점심, 다이소'}"></div>
       <div class="err" id="terr" role="alert"></div>
@@ -520,7 +528,16 @@ function txSheet({ type, itemId = null, date = null, tx = null }) {
     krw.addEventListener('input', () => { manual = true; err.textContent = ''; });
     amt.addEventListener('input', () => { err.textContent = ''; if (cur.value) showFx(); });
     if (tx && tx.currency) { box.hidden = false; $('#tamtl', r).textContent = `외화 금액 (${CUR[tx.currency] ? CUR[tx.currency][1] : tx.currency})`; showFx(); }
-    r.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => { pick = b.dataset.pick; r.querySelectorAll('[data-pick]').forEach((x) => x.setAttribute('aria-pressed', x === b)); err.textContent = ''; }; });
+    const wdBox = $('#wdbox', r);
+    const syncWd = () => {
+      if (!wdBox) return; const it = itemOf(pick), sav = !!it && it.kind === 'saving';
+      wdBox.hidden = !sav; if (!sav) wd = false;
+      wdBox.querySelectorAll('[data-wd]').forEach((x) => x.setAttribute('aria-pressed', String((x.dataset.wd === '1') === wd)));
+      $('#wdnote', r).textContent = sav ? (wd ? `${it.name}에서 꺼내 입출금 통장으로 옮긴 돈이에요. 수입이 아니라서 수입 합계에는 안 들어가고, ${it.name} 저축액에서 빠져요.` : `입출금 통장에서 ${it.name}(으)로 옮긴 돈이에요.`) : '';
+    };
+    if (wdBox) wdBox.querySelectorAll('[data-wd]').forEach((b) => { b.onclick = () => { wd = b.dataset.wd === '1'; syncWd(); }; });
+    r.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => { pick = b.dataset.pick; r.querySelectorAll('[data-pick]').forEach((x) => x.setAttribute('aria-pressed', x === b)); err.textContent = ''; syncWd(); }; });
+    syncWd();
     $('#txf', r).onsubmit = async (e) => {
       e.preventDefault();
       const code = cur.value;
@@ -538,19 +555,22 @@ function txSheet({ type, itemId = null, date = null, tx = null }) {
       if (!pick) { err.textContent = '항목을 골라 주세요'; return; }
       const dt = $('#tdate', r).value || d0;
       if (dt < S.period.start_date || dt > S.period.end_date) { err.textContent = '이 기간 안의 날짜를 골라 주세요'; return; }
-      const row = { amount: v, item_id: pick, date: dt, memo: $('#tmemo', r).value.trim() || null, ...extra };
+      const pit = itemOf(pick), ttype = type === 'income' ? 'income' : (wd && pit && pit.kind === 'saving' ? 'withdraw' : 'expense');
+      const row = { amount: v, item_id: pick, date: dt, memo: $('#tmemo', r).value.trim() || null, type: ttype, ...extra };
       $('#tsave', r).disabled = true;
       const res = tx ? await sb.from('transactions').update(row).eq('id', tx.id).select().single()
-        : await sb.from('transactions').insert({ ...row, type, period_id: S.period.id }).select().single();
+        : await sb.from('transactions').insert({ ...row, period_id: S.period.id }).select().single();
       if (res.error) {
-        err.textContent = /currency|fx_|column|schema cache/i.test(res.error.message || '') ? '외화 기능용 SQL(002_fx.sql)을 Supabase에서 먼저 실행해 주세요' : fail(res.error);
+        const em = res.error.message || '';
+        err.textContent = /type_check|violates check/i.test(em) && ttype === 'withdraw' ? '꺼내기 기능용 SQL(006_withdraw.sql)을 Supabase에서 먼저 실행해 주세요'
+          : /currency|fx_|column|schema cache/i.test(em) ? '외화 기능용 SQL(002_fx.sql)을 Supabase에서 먼저 실행해 주세요' : fail(res.error);
         $('#tsave', r).disabled = false; return;
       }
       if (tx) Object.assign(tx, res.data); else S.tx.push(res.data);
       S.tx.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
       if (type === 'expense') S.day = dt;
       closeSheet(); render();
-      const it = itemOf(pick); toast(`${it ? it.name : ''} ${won(v)}원 ${tx ? '고쳤어요' : '기록했어요'}`);
+      const it = itemOf(pick); toast(`${it ? it.name : ''} ${won(v)}원 ${ttype === 'withdraw' ? '꺼냄으로 ' : ''}${tx ? '고쳤어요' : '기록했어요'}`);
     };
     const del = $('#tdel', r);
     if (del) del.onclick = async () => {
@@ -684,12 +704,12 @@ function assetBook() {
   }
   for (const t of S.all.tx) {
     const n = item[t.item_id]; if (!n) continue;
-    const b = get(n); b.deposits.push({ amt: Number(t.amount), start: start[t.period_id] || '' });
-    if (t.currency && t.fx_amount) b.fx[t.currency] = (b.fx[t.currency] || 0) + Number(t.fx_amount); else b.krwOnly += Number(t.amount);
+    const b = get(n), g = sgn(t); b.deposits.push({ amt: g * Number(t.amount), start: start[t.period_id] || '' });
+    if (t.currency && t.fx_amount) b.fx[t.currency] = (b.fx[t.currency] || 0) + g * Number(t.fx_amount); else b.krwOnly += g * Number(t.amount);
   }
   /* 입출금 통장: 시작 잔액 + 기간별 (수입 − 지출·저축 이체) */
   const flow = {};
-  for (const t of S.all.tx) { const k = start[t.period_id] || ''; flow[k] = (flow[k] || 0) + (t.type === 'income' ? 1 : -1) * Number(t.amount); }
+  for (const t of S.all.tx) { const k = start[t.period_id] || ''; flow[k] = (flow[k] || 0) + cashSgn(t) * Number(t.amount); }
   if (S.all.tx.length || book[CASH]) {
     const c = get(CASH); c.cash = true; c.fx = {}; c.krwOnly = 0;
     c.deposits = Object.entries(flow).map(([k, amt]) => ({ amt, start: k }));
@@ -718,12 +738,12 @@ function principalAt(name, p) {
   if (name === CASH) {
     const st = Object.fromEntries(S.periods.map((x) => [x.id, x.start_date]));
     const o = (S.opening || []).find((x) => x.name === CASH);
-    return (o ? Number(o.amount) : 0) + S.all.tx.filter((t) => (st[t.period_id] || '') <= p.start_date).reduce((a, t) => a + (t.type === 'income' ? 1 : -1) * Number(t.amount), 0);
+    return (o ? Number(o.amount) : 0) + S.all.tx.filter((t) => (st[t.period_id] || '') <= p.start_date).reduce((a, t) => a + cashSgn(t) * Number(t.amount), 0);
   }
   const start = Object.fromEntries(S.periods.map((x) => [x.id, x.start_date]));
   const ids = new Set(S.all.items.filter((x) => x.kind === 'saving' && x.name === name).map((x) => x.id));
   const o = (S.opening || []).find((x) => x.name === name);
-  return (o ? Number(o.amount) : 0) + S.all.tx.filter((t) => ids.has(t.item_id) && (start[t.period_id] || '') <= p.start_date).reduce((a, t) => a + Number(t.amount), 0);
+  return (o ? Number(o.amount) : 0) + S.all.tx.filter((t) => ids.has(t.item_id) && (start[t.period_id] || '') <= p.start_date).reduce((a, t) => a + sgn(t) * Number(t.amount), 0);
 }
 /* ---------- 기간 말 총자산 (기간별 증감용) ---------- */
 S.ratesAt = {};
@@ -747,10 +767,10 @@ function totalAt(p) {
     if (o) { if (n !== CASH && o.currency && o.fx_amount) { fx[o.currency] = (fx[o.currency] || 0) + Number(o.fx_amount); fxCost += Number(o.amount); } else krw += Number(o.amount); }
     for (const t of S.all.tx) {
       if (!upto(t.period_id)) continue;
-      if (n === CASH) deps.push({ amt: (t.type === 'income' ? 1 : -1) * Number(t.amount), start: start[t.period_id] });
+      if (n === CASH) deps.push({ amt: cashSgn(t) * Number(t.amount), start: start[t.period_id] });
       else if (item[t.item_id] === n) {
-        deps.push({ amt: Number(t.amount), start: start[t.period_id] });
-        if (t.currency && t.fx_amount) { fx[t.currency] = (fx[t.currency] || 0) + Number(t.fx_amount); fxCost += Number(t.amount); } else krw += Number(t.amount);
+        const g = sgn(t); deps.push({ amt: g * Number(t.amount), start: start[t.period_id] });
+        if (t.currency && t.fx_amount) { fx[t.currency] = (fx[t.currency] || 0) + g * Number(t.fx_amount); fxCost += g * Number(t.amount); } else krw += g * Number(t.amount);
       }
     }
     const codes = Object.keys(fx);
@@ -772,7 +792,7 @@ const pct = (g, b) => (b ? `${g > 0 ? '+' : g < 0 ? '−' : ''}${(Math.abs(g) / 
 const isEnded = (p) => p.end_date < ymd(new Date());
 function periodStats(p) {
   const items = S.all.items.filter((x) => x.period_id === p.id), tx = S.all.tx.filter((t) => t.period_id === p.id);
-  const used = (id) => tx.filter((t) => t.item_id === id).reduce((a, t) => a + Number(t.amount), 0);
+  const used = (id) => tx.filter((t) => t.item_id === id).reduce((a, t) => a + sgn(t) * Number(t.amount), 0);
   const rows = items.map((x) => { const b = budgetOf(x), u = used(x.id); return { x, b, u, left: b - u }; });
   const sum = (ks, f) => rows.filter((r) => ks.includes(r.x.kind)).reduce((a, r) => a + f(r), 0);
   const inc = tx.filter((t) => t.type === 'income').reduce((a, t) => a + Number(t.amount), 0);
@@ -795,7 +815,7 @@ function vHistory() {
   const book = assetBook();
   const inv = book.filter((b) => !b.cash), cashB = book.find((b) => b.cash);
   const V = book.reduce((a, b) => a + b.value, 0), P = inv.reduce((a, b) => a + b.principal, 0), G = inv.reduce((a, b) => a + b.gain, 0);
-  const howTxt = (b) => b.cash ? (b.how === 'val' ? `${(() => { const vp = S.periods.find((x) => x.start_date === b.valAt); const e = vp ? parseYmd(vp.end_date) : parseYmd(b.valAt); return `${e.getMonth() + 1}/${e.getDate()}`; })()} 실제 잔액 + 이후 수입·지출` : '시작 잔액 + 수입 − 지출·저축 이체') : b.how === 'fx' ? `오늘 환율 · ${Object.entries(b.fx).map(([c, f]) => `${Number(f).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}${CUR[c] ? CUR[c][2] : c}`).join(' ')}` : b.how === 'fxwait' ? '환율 불러오는 중' : b.how === 'val' ? `${(() => { const vp = S.periods.find((x) => x.start_date === b.valAt); const e = vp ? parseYmd(vp.end_date) : parseYmd(b.valAt); return `${e.getMonth() + 1}/${e.getDate()}`; })()} 평가액 + 이후 저축` : '원금 기준 (평가액 미입력)';
+  const howTxt = (b) => b.cash ? (b.how === 'val' ? `${(() => { const vp = S.periods.find((x) => x.start_date === b.valAt); const e = vp ? parseYmd(vp.end_date) : parseYmd(b.valAt); return `${e.getMonth() + 1}/${e.getDate()}`; })()} 실제 잔액 + 이후 수입·지출` : '시작 잔액 + 수입 − 지출 − 저축 + 꺼낸 돈') : b.how === 'fx' ? `오늘 환율 · ${Object.entries(b.fx).map(([c, f]) => `${Number(f).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}${CUR[c] ? CUR[c][2] : c}`).join(' ')}` : b.how === 'fxwait' ? '환율 불러오는 중' : b.how === 'val' ? `${(() => { const vp = S.periods.find((x) => x.start_date === b.valAt); const e = vp ? parseYmd(vp.end_date) : parseYmd(b.valAt); return `${e.getMonth() + 1}/${e.getDate()}`; })()} 평가액 + 이후 저축` : '원금 기준 (평가액 미입력)';
   return `<section class="hero"><div class="lbl">총 자산 (평가액 기준)</div>
     <div class="big num">${won(V)}<span> 원</span></div>
     <div class="lbl">${cashB ? `입출금 통장 ${won(cashB.value)}원 · ` : ''}저축·투자 원금 ${won(P)}원 · 수익 <span class="${G < 0 ? 'neg' : G > 0 ? 'pos' : ''}">${signWon(G)}원 ${pct(G, P)}</span>${rate != null ? ` · 평균 저축률 ${Math.round(rate * 100)}%` : ''}</div></section>

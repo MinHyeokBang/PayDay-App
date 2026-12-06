@@ -180,3 +180,5 @@ nav.tabs button[aria-current=page]{color:var(--acc);font-weight:600}
 .card .ca{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px;border-top:1px dashed var(--line);padding-top:8px}
 .card .ca b{font-weight:600;color:var(--ink)}
 .chg.up{color:light-dark(#d92d2d,#ff7a7a);font-weight:600}.chg.down{color:light-dark(#1d5bd8,#7fa8ff);font-weight:600}
+.wd{color:light-dark(#0d6e6e,#5fd1c8)!important}
+#wdbox .seg{margin-top:2px}
