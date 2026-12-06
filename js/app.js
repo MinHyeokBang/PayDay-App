@@ -901,6 +901,24 @@ async function undoCarry(p, itemId) {
   if (S.period && np && (S.period.id === np.id || S.period.id === p.id)) await loadItems();
 }
 
+/** 지금 보고 있는 기간의 수입·지출 기록만 모두 삭제 (예산안·시작 자산·다른 기간은 그대로) */
+function resetSheet() {
+  const p = S.period, s = parseYmd(p.start_date), e = parseYmd(p.end_date), n = S.tx.length;
+  openSheet(`<h3>이번 기간 기록을 초기화할까요?</h3>
+    <p style="margin:8px 0 4px">${md(s)} ~ ${md(e)} 기간의 수입·지출·저축 기록 <b>${n}건</b>이 모두 지워지고 되돌릴 수 없어요.</p>
+    <p class="note" style="margin:0 0 14px">예산안, 시작 자산, 다른 기간 기록은 그대로 남아요.</p>
+    <div class="err" id="rerr" role="alert"></div>
+    <div class="btns"><button class="btn" type="button" id="rno">취소</button><button class="btn danger" type="button" id="ryes" ${n ? '' : 'disabled'}>${n ? '초기화하기' : '지울 기록이 없어요'}</button></div>`, (r) => {
+    $('#rno', r).onclick = closeSheet;
+    $('#ryes', r).onclick = async () => {
+      const b = $('#ryes', r); b.disabled = true; b.textContent = '지우는 중…';
+      const { error } = await sb.from('transactions').delete().eq('period_id', p.id);
+      if (error) { $('#rerr', r).textContent = fail(error); b.disabled = false; b.textContent = '초기화하기'; return; }
+      S.tx = []; S.all = null; S.day = null; closeSheet(); render(); toast(`기록 ${n}건을 지웠어요. 처음부터 다시 적어 주세요.`);
+    };
+  });
+}
+
 /** 회원 탈퇴: 확인 한 번 더 → 본인 계정과 모든 데이터 삭제 */
 function quitSheet() {
   openSheet(`<h3>정말 탈퇴하시겠습니까?</h3>
@@ -1012,9 +1030,11 @@ function settingsSheet() {
       <div class="err" id="serr"></div>
       <button class="btn pri" type="submit">저장</button></form>
     <button class="btn" id="oaset" type="button" style="margin-top:20px">시작 자산 입력·수정</button>
+    <button class="btn" id="txreset" type="button" style="margin-top:8px">이번 기간 기록 초기화</button>
     <button class="btn" id="out" type="button" style="margin-top:8px">로그아웃</button>
     <button class="btn" id="quit" type="button" style="margin-top:28px;border:0;background:none;color:var(--bad);font-size:14px">회원 탈퇴</button>`, (r) => {
     $('#quit', r).onclick = () => { closeSheet(); setTimeout(quitSheet, 250); };
+    $('#txreset', r).onclick = () => { closeSheet(); setTimeout(resetSheet, 250); };
     $('#oaset', r).onclick = () => { closeSheet(); setTimeout(assetsSheet, 250); };
     $('#out', r).onclick = async () => { closeSheet(); await sb.auth.signOut(); };
     $('#sf', r).onsubmit = async (e) => {
