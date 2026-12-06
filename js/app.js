@@ -725,6 +725,48 @@ function principalAt(name, p) {
   const o = (S.opening || []).find((x) => x.name === name);
   return (o ? Number(o.amount) : 0) + S.all.tx.filter((t) => ids.has(t.item_id) && (start[t.period_id] || '') <= p.start_date).reduce((a, t) => a + Number(t.amount), 0);
 }
+/* ---------- 기간 말 총자산 (기간별 증감용) ---------- */
+S.ratesAt = {};
+function rateAt(code, date) {
+  const k = code + date;
+  if (!(k in S.ratesAt)) { S.ratesAt[k] = null; fetchRate(code, date).then((r) => { S.ratesAt[k] = r ? r.rate : 0; if (S.tab === 'history') render(); }); }
+  return S.ratesAt[k];
+}
+/** 기간 p 끝 시점 총자산: 그 기간까지의 평가액(있으면) + 이후 입금, 없으면 원금. 외화는 기간 말(진행 중이면 오늘) 환율 */
+function totalAt(p) {
+  const start = Object.fromEntries(S.periods.map((x) => [x.id, x.start_date]));
+  const upto = (pid) => (start[pid] || '') <= p.start_date;
+  const item = Object.fromEntries(S.all.items.filter((x) => x.kind === 'saving').map((x) => [x.id, x.name]));
+  const names = new Set([...(S.opening || []).map((o) => o.name), ...Object.values(item)]);
+  if (S.all.tx.length) names.add(CASH);
+  const today = ymd(new Date()), date = p.end_date < today ? p.end_date : today;
+  let total = 0;
+  for (const n of names) {
+    const o = (S.opening || []).find((x) => x.name === n), deps = [], fx = {};
+    let krw = 0, fxCost = 0;
+    if (o) { if (n !== CASH && o.currency && o.fx_amount) { fx[o.currency] = (fx[o.currency] || 0) + Number(o.fx_amount); fxCost += Number(o.amount); } else krw += Number(o.amount); }
+    for (const t of S.all.tx) {
+      if (!upto(t.period_id)) continue;
+      if (n === CASH) deps.push({ amt: (t.type === 'income' ? 1 : -1) * Number(t.amount), start: start[t.period_id] });
+      else if (item[t.item_id] === n) {
+        deps.push({ amt: Number(t.amount), start: start[t.period_id] });
+        if (t.currency && t.fx_amount) { fx[t.currency] = (fx[t.currency] || 0) + Number(t.fx_amount); fxCost += Number(t.amount); } else krw += Number(t.amount);
+      }
+    }
+    const codes = Object.keys(fx);
+    if (codes.length) {
+      const rs = codes.map((c) => rateAt(c, date));
+      total += rs.every((r) => r > 0) ? Math.round(krw + codes.reduce((a, c, i) => a + fx[c] * rs[i], 0)) : krw + fxCost;
+      continue;
+    }
+    const vals = (S.all.vals || []).filter((v) => v.name === n && upto(v.period_id)).map((v) => ({ ...v, start: start[v.period_id] })).sort((a, b) => (a.start < b.start ? 1 : -1));
+    const last = vals[0];
+    total += last ? Number(last.value) + deps.filter((d) => d.start > last.start).reduce((a, d) => a + d.amt, 0)
+      : (o && n !== CASH ? Number(o.amount) : o ? Number(o.amount) : 0) + deps.reduce((a, d) => a + d.amt, 0);
+  }
+  return total;
+}
+const manWon = (n) => `${(n / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: n >= 1e7 ? 0 : 1 })}만`;
 const signWon = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${won(Math.abs(n))}`;
 const pct = (g, b) => (b ? `${g > 0 ? '+' : g < 0 ? '−' : ''}${(Math.abs(g) / b * 100).toFixed(1)}%` : '');
 const isEnded = (p) => p.end_date < ymd(new Date());
@@ -761,7 +803,16 @@ function vHistory() {
       <span class="num ${b.value < 0 ? 'neg' : ''}">${b.value < 0 ? '−' : ''}${won(Math.abs(b.value))}${b.cash ? (b.gain ? `<small class="sub">기록과 차이 ${signWon(b.gain)}</small>` : '') : `<small class="sub">원금 ${won(b.principal)}${b.gain ? ` · <span class="${b.gain < 0 ? 'neg' : 'pos'}">${signWon(b.gain)} ${pct(b.gain, b.principal)}</span>` : ''}</small>`}</span></div>`).join('')}</div>`
       : `<p class="note"><button type="button" class="lnk" id="oaedit">이미 모아 둔 자산 입력하기</button></p>`}
     <p class="note">외화는 오늘 환율로 자동 계산돼요. CMA·ETF·주식 등은 기간 카드를 눌러 기간 말 평가액을 적으면 반영돼요.</p>
-    ${stats.length ? '<h2>기간별 기록</h2>' : ''}
+    ${(() => {
+      if (!stats.length) return '';
+      const chron = stats.slice().reverse(), base = (S.opening || []).reduce((a, o) => a + Number(o.amount), 0);
+      const pts = [{ lab: '시작', v: base }].concat(chron.map((x) => ({ lab: `${parseYmd(x.p.start_date).getMonth() + 1}월`, v: totalAt(x.p), on: !x.ended })));
+      for (let k = 0; k < chron.length; k++) chron[k].T = pts[k + 1].v, chron[k].prev = pts[k].v, chron[k].first = k === 0;
+      const mx = Math.max(1, ...pts.map((q) => Math.abs(q.v)));
+      return `<h2>총자산 추이<em>기간 말 기준</em></h2>
+        <div class="tchart" role="img" aria-label="기간별 총자산 막대 그래프">${pts.slice(-12).map((q) => `<div class="${q.on ? 'on' : ''}"><small class="num">${manWon(q.v)}</small><i style="height:${Math.max(3, Math.abs(q.v) / mx * 100)}%"></i><span>${q.lab}${q.on ? '·진행' : ''}</span></div>`).join('')}</div>
+        <h2>기간별 기록</h2>`;
+    })()}
     ${stats.map((x) => {
       const s = parseYmd(x.p.start_date), e = parseYmd(x.p.end_date), [c, l] = tier(x.expU, x.expB);
       const can = x.ended ? x.carryable.reduce((a, r) => a + r.left, 0) : 0;
@@ -769,6 +820,7 @@ function vHistory() {
         <span class="ch"><b>${s.getMonth() + 1}/${s.getDate()} ~ ${e.getMonth() + 1}/${e.getDate()}</b>${x.ended ? '' : '<em class="pill t-save">진행 중</em>'}${l ? `<em class="pill t-${c}">${l}</em>` : ''}</span>
         <span class="cg"><span><small>수입</small><span class="num">${won(x.inc)}</span></span><span><small>지출</small><span class="num">${won(x.expU)}</span></span><span><small>저축·투자</small><span class="num">${won(x.savU)}</span></span></span>
         <span class="bar sm"><i class="t-${c}" style="width:${x.expB ? Math.min(100, x.expU / x.expB * 100) : 0}%"></i></span>
+        ${x.T != null ? (() => { const d = x.T - x.prev; return `<span class="ca"><span>${x.ended ? '기간 말' : '지금'} 총자산 <b class="num">${won(x.T)}원</b></span><span class="chg ${d > 0 ? 'up' : d < 0 ? 'down' : ''}">${x.first ? '시작 대비' : '지난 기간 대비'} ${d > 0 ? '▲' : d < 0 ? '▼' : ''} ${won(Math.abs(d))}원${x.prev > 0 ? ` (${pct(d, x.prev)})` : ''}</span></span>`; })() : ''}
         <span class="cf"><span>지출 예산 ${won(x.expB)}원 중 ${x.expB ? Math.round(x.expU / x.expB * 100) : 0}% 사용</span>${can > 0 ? `<span class="cc">이월 가능 ${won(can)}원 ›</span>` : x.carriedOut ? `<span class="cd">이월함 ${won(x.carriedOut)}원</span>` : ''}${x.ended && needVal(x.p) ? '<span class="cc">평가액 입력 ›</span>' : ''}</span>
       </button>`;
     }).join('')}`;
