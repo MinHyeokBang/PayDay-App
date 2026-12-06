@@ -169,3 +169,6 @@ nav.tabs button[aria-current=page]{color:var(--acc);font-weight:600}
 .rc-nav .rc-next{background:#fff;color:var(--rbg);border-color:#fff}.rc-nav button:disabled{opacity:.35}
 .rc-go{margin-top:18px;min-height:56px;border:0;border-radius:16px;background:var(--racc);color:#14110f;font-size:18px;font-weight:700}
 @media(prefers-reduced-motion:reduce){.rc-body,.recap .meter i{animation:none}}
+.sv{color:var(--c-saving)!important}
+.day{position:relative}.svdot{position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--c-saving);text-decoration:none}
+.day.sel .svdot{background:#fff}

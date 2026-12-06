@@ -398,11 +398,12 @@ async function fetchRate(code, date) {
     return (fxCache[k] = { rate: Number(j.rate), date: j.date || date });
   } catch (e) { return null; }
 }
+const isSave = (t) => { const it = itemOf(t.item_id); return !!it && it.kind === 'saving'; };
 function txRow(t) {
-  const it = itemOf(t.item_id), d = parseYmd(t.date);
+  const it = itemOf(t.item_id), d = parseYmd(t.date), sv = isSave(t);
   return `<button class="tx" type="button" data-tx="${esc(t.id)}">
     <span class="nm">${esc(it ? it.name : '삭제된 항목')}<small>${S.tab === 'income' ? `${d.getMonth() + 1}/${d.getDate()} · ` : ''}${esc(t.memo || (it ? KINDS[it.kind].label : ''))}</small>${t.currency ? `<small class="fx">${esc(fxText(t))}</small>` : ''}</span>
-    <span class="num">${t.type === 'income' ? '+' : '−'}${won(t.amount)}</span></button>`;
+    <span class="num${sv ? ' sv' : ''}">${t.type === 'income' ? '+' : sv ? '↗ ' : '−'}${won(t.amount)}</span></button>`;
 }
 
 function vIncome() {
@@ -432,21 +433,25 @@ function vExpense() {
 }
 function vCalendar() {
   const days = periodDays(), today = ymd(new Date()); S.day = S.day || defaultDay();
-  const byDay = {}; for (const t of S.tx) if (t.type === 'expense') byDay[t.date] = (byDay[t.date] || 0) + Number(t.amount);
+  /* 지출과 저축·투자는 따로 합산 (저축은 돈이 자리를 옮긴 것이라 지출에 넣지 않음) */
+  const byDay = {}, svDay = {};
+  for (const t of S.tx) if (t.type === 'expense') { const m = isSave(t) ? svDay : byDay; m[t.date] = (m[t.date] || 0) + Number(t.amount); }
   const lead = days[0].getDay();
   const cells = Array.from({ length: lead }, () => '<span></span>').concat(days.map((d, i) => {
-    const k = ymd(d), v = byDay[k] || 0, lab = (i === 0 || d.getDate() === 1) ? `${d.getMonth() + 1}/${d.getDate()}` : d.getDate();
-    return `<button type="button" class="day${k === S.day ? ' sel' : ''}${k === today ? ' today' : ''}${d.getDay() === 0 ? ' sun' : ''}" data-day="${k}" aria-label="${d.getMonth() + 1}월 ${d.getDate()}일 지출 ${won(v)}원">
-      <b>${lab}</b>${v ? `<i>${v >= 1e7 ? `${(v / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}만` : won(v)}</i>` : ''}</button>`;
+    const k = ymd(d), v = byDay[k] || 0, sv = svDay[k] || 0, lab = (i === 0 || d.getDate() === 1) ? `${d.getMonth() + 1}/${d.getDate()}` : d.getDate();
+    return `<button type="button" class="day${k === S.day ? ' sel' : ''}${k === today ? ' today' : ''}${d.getDay() === 0 ? ' sun' : ''}" data-day="${k}" aria-label="${d.getMonth() + 1}월 ${d.getDate()}일 지출 ${won(v)}원${sv ? `, 저축 ${won(sv)}원` : ''}">
+      <b>${lab}</b>${v ? `<i>${v >= 1e7 ? `${(v / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}만` : won(v)}</i>` : ''}${sv ? '<s class="svdot" aria-hidden="true"></s>' : ''}</button>`;
   })).join('');
   const sel = parseYmd(S.day), list = S.tx.filter((t) => t.type === 'expense' && t.date === S.day);
-  const sum = list.reduce((a, t) => a + Number(t.amount), 0);
-  const tot = Object.values(byDay).reduce((a, b) => a + b, 0);
-  return `<p class="note" style="text-align:right">이번 기간 지출 <b class="num" style="color:var(--ink)">${won(tot)}원</b></p>
+  const sum = list.filter((t) => !isSave(t)).reduce((a, t) => a + Number(t.amount), 0);
+  const ssum = list.filter(isSave).reduce((a, t) => a + Number(t.amount), 0);
+  const tot = Object.values(byDay).reduce((a, b) => a + b, 0), stot = Object.values(svDay).reduce((a, b) => a + b, 0);
+  return `<p class="note" style="text-align:right">이번 기간 지출 <b class="num" style="color:var(--ink)">${won(tot)}원</b>${stot ? ` · 저축·투자 <b class="num sv">${won(stot)}원</b>` : ''}</p>
     <div class="cal"><div class="dow">${[...DOW].map((x) => `<span>${x}</span>`).join('')}</div><div class="grid">${cells}</div></div>
-    <h2>${sel.getMonth() + 1}월 ${sel.getDate()}일 ${DOW[sel.getDay()]}요일<em>${won(sum)}원</em></h2>
+    <h2>${sel.getMonth() + 1}월 ${sel.getDate()}일 ${DOW[sel.getDay()]}요일<em>지출 ${won(sum)}원${ssum ? ` · 저축 ${won(ssum)}원` : ''}</em></h2>
     <div class="list">${list.length ? list.map(txRow).join('') : '<div class="empty">이날 지출이 없어요.</div>'}</div>
-    <button class="btn pri" type="button" id="addexp" style="margin-top:12px">+ 이날 지출 추가</button>`;
+    <button class="btn pri" type="button" id="addexp" style="margin-top:12px">+ 이날 지출·저축 기록</button>
+    ${stot ? '<p class="note"><s class="svdot" style="position:static;display:inline-block;margin-right:4px"></s>보라 점은 저축·투자한 날이에요. 저축·투자는 지출 합계에 넣지 않아요.</p>' : ''}`;
 }
 function vStatus() {
   const exp = S.items.filter((x) => x.kind === 'fixed' || x.kind === 'variable');
@@ -479,7 +484,7 @@ function txSheet({ type, itemId = null, date = null, tx = null }) {
   const d0 = tx ? tx.date : (date || defaultDay());
   const chips = kinds.map((k) => { const xs = S.items.filter((x) => x.kind === k); return xs.length ? `<div class="fl" style="margin:8px 0"><label>${KINDS[k].label}</label><div class="chips pick">${xs.map((x) => `<button type="button" data-pick="${esc(x.id)}" aria-pressed="${x.id === pick}">${esc(x.name)}</button>`).join('')}</div></div>` : ''; }).join('');
   if (!chips) { toast(`예산안에 ${type === 'income' ? '수입' : '지출'} 항목을 먼저 추가해 주세요`); return; }
-  openSheet(`<h3>${tx ? '기록 고치기' : type === 'income' ? '수입 기록' : '지출 기록'}</h3>
+  openSheet(`<h3>${tx ? '기록 고치기' : type === 'income' ? '수입 기록' : '지출·저축 기록'}</h3>
     <form id="txf" novalidate>
       <div class="fl"><label for="tcur">통화</label><select class="f" id="tcur"><option value="">원화 (₩)</option>${CURRENCIES.map((c) => `<option value="${c[0]}" ${tx && tx.currency === c[0] ? 'selected' : ''}>${c[1]} (${c[0]})</option>`).join('')}</select></div>
       <div class="fl"><label for="tamt" id="tamtl">금액 (12000+4500처럼 더해서 적어도 돼요)</label><input class="f amt num" id="tamt" data-money inputmode="decimal" autocomplete="off" value="${tx ? (tx.currency ? Number(tx.fx_amount).toLocaleString('en-US', { maximumFractionDigits: 4 }) : won(tx.amount)) : ''}" placeholder="0"></div>
