@@ -569,18 +569,20 @@ async function loadOpening() {
   const { data, error } = await sb.from('opening_assets').select('*').order('created_at');
   S.openingMissing = !!error; S.opening = error ? [] : (data || []);
 }
+const CASH = '입출금 통장';
 const ASSET_NAMES = KINDS.saving.presets;
+const FORM_NAMES = [CASH, ...ASSET_NAMES];
 function assetFormHtml() {
   const by = Object.fromEntries((S.opening || []).map((x) => [x.name, x]));
-  const custom = (S.opening || []).filter((x) => !ASSET_NAMES.includes(x.name));
+  const custom = (S.opening || []).filter((x) => !FORM_NAMES.includes(x.name));
   const fx = by['외화'];
   const row = (n) => n === '외화' ? `<div class="ar fx" data-oa="외화"><span class="nm">외화</span>
       <div class="fxr"><select class="f" data-ocur aria-label="외화 통화"><option value="">통화 선택</option>${CURRENCIES.map((c) => `<option value="${c[0]}" ${fx && fx.currency === c[0] ? 'selected' : ''}>${c[1]}</option>`).join('')}</select>
       <input class="f num" data-money data-ofx inputmode="decimal" placeholder="외화 금액" aria-label="외화 금액" value="${fx && fx.fx_amount ? Number(fx.fx_amount).toLocaleString('en-US', { maximumFractionDigits: 4 }) : ''}"></div>
       <input class="f num" data-money data-oamt inputmode="numeric" placeholder="원화 금액" aria-label="외화 원화 금액" value="${fx && fx.amount ? won(fx.amount) : ''}"><small class="note" data-ofxinfo></small></div>`
-    : `<div class="ar" data-oa="${esc(n)}"><span class="nm">${esc(n)}</span><input class="f num" data-money data-oamt inputmode="numeric" placeholder="0" aria-label="${esc(n)} 금액" value="${by[n] && by[n].amount ? won(by[n].amount) : ''}"></div>`;
+    : `<div class="ar" data-oa="${esc(n)}"><span class="nm">${esc(n)}${n === CASH ? '<small class="note" style="display:block;margin:0">월급 받는 통장, 이번 기간 시작 전 잔액</small>' : ''}</span><input class="f num" data-money data-oamt inputmode="numeric" placeholder="0" aria-label="${esc(n)} 금액" value="${by[n] && by[n].amount ? won(by[n].amount) : ''}"></div>`;
   const crow = (x) => `<div class="ar" data-oa=""><input class="f" data-oname maxlength="30" placeholder="자산 이름 (예: 입출금 통장)" value="${esc(x ? x.name : '')}" aria-label="자산 이름"><input class="f num" data-money data-oamt inputmode="numeric" placeholder="0" aria-label="금액" value="${x && x.amount ? won(x.amount) : ''}"></div>`;
-  return `<div class="list" id="oalist">${ASSET_NAMES.map(row).join('')}${custom.map(crow).join('')}</div>
+  return `<div class="list" id="oalist">${FORM_NAMES.map(row).join('')}${custom.map(crow).join('')}</div>
     <button class="btn" type="button" id="oaadd" style="margin-top:8px">+ 기타 자산 추가 (예: 입출금 통장, 코인)</button>
     <template id="oatpl">${crow(null)}</template>`;
 }
@@ -680,10 +682,17 @@ function assetBook() {
     const b = get(n); b.deposits.push({ amt: Number(t.amount), start: start[t.period_id] || '' });
     if (t.currency && t.fx_amount) b.fx[t.currency] = (b.fx[t.currency] || 0) + Number(t.fx_amount); else b.krwOnly += Number(t.amount);
   }
+  /* 입출금 통장: 시작 잔액 + 기간별 (수입 − 지출·저축 이체) */
+  const flow = {};
+  for (const t of S.all.tx) { const k = start[t.period_id] || ''; flow[k] = (flow[k] || 0) + (t.type === 'income' ? 1 : -1) * Number(t.amount); }
+  if (S.all.tx.length || book[CASH]) {
+    const c = get(CASH); c.cash = true; c.fx = {}; c.krwOnly = 0;
+    c.deposits = Object.entries(flow).map(([k, amt]) => ({ amt, start: k }));
+  }
   const vals = S.all.vals || [];
   for (const b of Object.values(book)) {
     b.principal = b.opening + b.deposits.reduce((a, d) => a + d.amt, 0);
-    b.isFx = Object.keys(b.fx).length > 0;
+    b.isFx = !b.cash && Object.keys(b.fx).length > 0;
     if (b.isFx) {
       const codes = Object.keys(b.fx); needRates(codes);
       const ready = codes.every((c) => S.rates[c] > 0);
@@ -697,10 +706,15 @@ function assetBook() {
     }
     b.gain = b.value - b.principal;
   }
-  return Object.values(book).filter((b) => b.principal || b.value).sort((a, c) => c.value - a.value);
+  return Object.values(book).filter((b) => b.principal || b.value || b.cash).sort((a, c) => (c.cash ? 1 : 0) - (a.cash ? 1 : 0) || c.value - a.value);
 }
 /** 기간 p 끝 시점의 원금 (그 기간까지 넣은 돈) */
 function principalAt(name, p) {
+  if (name === CASH) {
+    const st = Object.fromEntries(S.periods.map((x) => [x.id, x.start_date]));
+    const o = (S.opening || []).find((x) => x.name === CASH);
+    return (o ? Number(o.amount) : 0) + S.all.tx.filter((t) => (st[t.period_id] || '') <= p.start_date).reduce((a, t) => a + (t.type === 'income' ? 1 : -1) * Number(t.amount), 0);
+  }
   const start = Object.fromEntries(S.periods.map((x) => [x.id, x.start_date]));
   const ids = new Set(S.all.items.filter((x) => x.kind === 'saving' && x.name === name).map((x) => x.id));
   const o = (S.opening || []).find((x) => x.name === name);
@@ -732,13 +746,14 @@ function vHistory() {
   const rate = done.length ? done.reduce((a, x) => a + (x.inc - x.expU) / x.inc, 0) / done.length : null;
   const totalSave = stats.reduce((a, x) => a + x.savU, 0);
   const book = assetBook();
-  const P = book.reduce((a, b) => a + b.principal, 0), V = book.reduce((a, b) => a + b.value, 0), G = V - P;
-  const howTxt = (b) => b.how === 'fx' ? `오늘 환율 · ${Object.entries(b.fx).map(([c, f]) => `${Number(f).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}${CUR[c] ? CUR[c][2] : c}`).join(' ')}` : b.how === 'fxwait' ? '환율 불러오는 중' : b.how === 'val' ? `${(() => { const vp = S.periods.find((x) => x.start_date === b.valAt); const e = vp ? parseYmd(vp.end_date) : parseYmd(b.valAt); return `${e.getMonth() + 1}/${e.getDate()}`; })()} 평가액 + 이후 저축` : '원금 기준 (평가액 미입력)';
+  const inv = book.filter((b) => !b.cash), cashB = book.find((b) => b.cash);
+  const V = book.reduce((a, b) => a + b.value, 0), P = inv.reduce((a, b) => a + b.principal, 0), G = inv.reduce((a, b) => a + b.gain, 0);
+  const howTxt = (b) => b.cash ? (b.how === 'val' ? `${(() => { const vp = S.periods.find((x) => x.start_date === b.valAt); const e = vp ? parseYmd(vp.end_date) : parseYmd(b.valAt); return `${e.getMonth() + 1}/${e.getDate()}`; })()} 실제 잔액 + 이후 수입·지출` : '시작 잔액 + 수입 − 지출·저축 이체') : b.how === 'fx' ? `오늘 환율 · ${Object.entries(b.fx).map(([c, f]) => `${Number(f).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}${CUR[c] ? CUR[c][2] : c}`).join(' ')}` : b.how === 'fxwait' ? '환율 불러오는 중' : b.how === 'val' ? `${(() => { const vp = S.periods.find((x) => x.start_date === b.valAt); const e = vp ? parseYmd(vp.end_date) : parseYmd(b.valAt); return `${e.getMonth() + 1}/${e.getDate()}`; })()} 평가액 + 이후 저축` : '원금 기준 (평가액 미입력)';
   return `<section class="hero"><div class="lbl">총 자산 (평가액 기준)</div>
     <div class="big num">${won(V)}<span> 원</span></div>
-    <div class="lbl">원금 ${won(P)}원 · 수익 <span class="${G < 0 ? 'neg' : G > 0 ? 'pos' : ''}">${signWon(G)}원 ${pct(G, P)}</span>${rate != null ? ` · 평균 저축률 ${Math.round(rate * 100)}%` : ''}</div></section>
+    <div class="lbl">${cashB ? `입출금 통장 ${won(cashB.value)}원 · ` : ''}저축·투자 원금 ${won(P)}원 · 수익 <span class="${G < 0 ? 'neg' : G > 0 ? 'pos' : ''}">${signWon(G)}원 ${pct(G, P)}</span>${rate != null ? ` · 평균 저축률 ${Math.round(rate * 100)}%` : ''}</div></section>
     ${book.length ? `<h2>자산별<em><button type="button" class="lnk" id="oaedit">시작 자산 수정</button></em></h2><div class="list">${book.map((b) => `<div class="st"><span class="nm">${esc(b.name)}<small class="how">${esc(howTxt(b))}</small></span>
-      <span class="num">${won(b.value)}<small class="sub">원금 ${won(b.principal)}${b.gain ? ` · <span class="${b.gain < 0 ? 'neg' : 'pos'}">${signWon(b.gain)} ${pct(b.gain, b.principal)}</span>` : ''}</small></span></div>`).join('')}</div>`
+      <span class="num ${b.value < 0 ? 'neg' : ''}">${b.value < 0 ? '−' : ''}${won(Math.abs(b.value))}${b.cash ? (b.gain ? `<small class="sub">기록과 차이 ${signWon(b.gain)}</small>` : '') : `<small class="sub">원금 ${won(b.principal)}${b.gain ? ` · <span class="${b.gain < 0 ? 'neg' : 'pos'}">${signWon(b.gain)} ${pct(b.gain, b.principal)}</span>` : ''}</small>`}</span></div>`).join('')}</div>`
       : `<p class="note"><button type="button" class="lnk" id="oaedit">이미 모아 둔 자산 입력하기</button></p>`}
     <p class="note">외화는 오늘 환율로 자동 계산돼요. CMA·ETF·주식 등은 기간 카드를 눌러 기간 말 평가액을 적으면 반영돼요.</p>
     ${stats.length ? '<h2>기간별 기록</h2>' : ''}
@@ -755,7 +770,7 @@ function vHistory() {
 }
 const VOLATILE = ['CMA', 'ISA', '연금저축/IRP', '국내주식', '해외주식', 'ETF/펀드'];
 /** 평가액을 적을 수 있는 자산: 외화 제외, 그 기간까지 원금이 있는 자산 */
-function valNames(p) { return assetBook().filter((b) => !b.isFx && principalAt(b.name, p) > 0).map((b) => b.name); }
+function valNames(p) { return assetBook().filter((b) => !b.isFx && (b.cash || principalAt(b.name, p) > 0)).map((b) => b.name); }
 function needVal(p) {
   if (S.valsMissing) return false;
   const has = new Set((S.all.vals || []).filter((v) => v.period_id === p.id).map((v) => v.name));
@@ -808,8 +823,8 @@ function vSection(p) {
   if (!names.length && !fxNames.length) return '';
   const mine = Object.fromEntries((S.all.vals || []).filter((v) => v.period_id === p.id).map((v) => [v.name, v]));
   return `<h2>자산 평가액<em>기간 말 기준</em></h2>
-    <p class="note" style="margin:0 0 8px">증권·은행 앱에서 본 평가 금액을 적으세요. 비워 두면 원금으로 계산해요. 이자가 붙은 예금·CMA도 잔액을 적으면 돼요.</p>
-    ${names.length ? `<div class="list">${names.map((n) => { const pa = principalAt(n, p); return `<div class="ar" data-vname="${esc(n)}"><span class="nm">${esc(n)}<small class="note" style="display:block;margin:0">원금 ${won(pa)}원</small></span>
+    <p class="note" style="margin:0 0 8px">증권·은행 앱에서 본 평가 금액을 적으세요. 비워 두면 기록대로 계산해요. 입출금 통장은 실제 잔액을 적으면 기록과의 차이가 맞춰지고, 이자가 붙은 예금·CMA도 잔액을 적으면 돼요.</p>
+    ${names.length ? `<div class="list">${names.map((n) => { const pa = principalAt(n, p); return `<div class="ar" data-vname="${esc(n)}"><span class="nm">${esc(n)}<small class="note" style="display:block;margin:0">${n === CASH ? '앱 기록상' : '원금'} ${won(pa)}원</small></span>
       <input class="f num" data-money inputmode="numeric" data-vval placeholder="${won(pa)}" aria-label="${esc(n)} 평가액" value="${mine[n] ? won(mine[n].value) : ''}"></div>`; }).join('')}</div>
       <div class="err" id="verr" role="alert"></div><button class="btn pri" type="button" id="vsave" style="margin-top:10px">평가액 저장</button>` : ''}
     ${fxNames.length ? `<p class="note">${fxNames.map(esc).join(', ')}은 오늘 환율로 자동 계산돼서 입력하지 않아도 돼요.</p>` : ''}`;
