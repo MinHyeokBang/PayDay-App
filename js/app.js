@@ -439,11 +439,14 @@ function vCalendar() {
   /* 지출과 저축·투자는 따로 합산 (저축은 돈이 자리를 옮긴 것이라 지출에 넣지 않음) */
   const byDay = {}, svDay = {}, wdDay = {};
   for (const t of S.tx) if (t.type !== 'income') { const m = t.type === 'withdraw' ? wdDay : isSave(t) ? svDay : byDay; m[t.date] = (m[t.date] || 0) + Number(t.amount); }
+  /* 하루 예산 = 이번 기간 지출 예산(고정+변동, 이월 포함) ÷ 기간 일수 */
+  const B = S.items.filter((x) => x.kind === 'fixed' || x.kind === 'variable').reduce((a, x) => a + budgetOf(x), 0);
+  const daily = B / days.length;
   const lead = days[0].getDay();
   const cells = Array.from({ length: lead }, () => '<span></span>').concat(days.map((d, i) => {
-    const k = ymd(d), v = byDay[k] || 0, sv = (svDay[k] || 0) + (wdDay[k] || 0), lab = (i === 0 || d.getDate() === 1) ? `${d.getMonth() + 1}/${d.getDate()}` : d.getDate();
-    return `<button type="button" class="day${k === S.day ? ' sel' : ''}${k === today ? ' today' : ''}${d.getDay() === 0 ? ' sun' : ''}" data-day="${k}" aria-label="${d.getMonth() + 1}월 ${d.getDate()}일 지출 ${won(v)}원${sv ? `, 저축 ${won(sv)}원` : ''}">
-      <b>${lab}</b>${v ? `<i>${v >= 1e7 ? `${(v / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}만` : won(v)}</i>` : ''}${sv ? '<s class="svdot" aria-hidden="true"></s>' : ''}</button>`;
+    const k = ymd(d), v = byDay[k] || 0, sv = svDay[k] || 0, wv = wdDay[k] || 0, lab = (i === 0 || d.getDate() === 1) ? `${d.getMonth() + 1}/${d.getDate()}` : d.getDate();
+    return `<button type="button" class="day${k === S.day ? ' sel' : ''}${k === today ? ' today' : ''}${d.getDay() === 0 ? ' sun' : ''}" data-day="${k}" aria-label="${d.getMonth() + 1}월 ${d.getDate()}일 지출 ${won(v)}원${daily && v ? (v > daily ? ', 하루 예산 넘음' : ', 하루 예산 안') : ''}${sv ? `, 저축 ${won(sv)}원` : ''}${wv ? `, 꺼냄 ${won(wv)}원` : ''}">
+      <b>${lab}</b>${v ? `<i class="${daily ? (v > daily ? 'ov' : 'un') : ''}">−${v >= 1e6 ? `${(v / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}만` : won(v)}</i>` : ''}${sv || wv ? `<span class="dots" aria-hidden="true">${sv ? '<s class="svdot"></s>' : ''}${wv ? '<s class="wddot"></s>' : ''}</span>` : ''}</button>`;
   })).join('');
   const sel = parseYmd(S.day), list = S.tx.filter((t) => t.type !== 'income' && t.date === S.day);
   const sum = list.filter((t) => !isSave(t)).reduce((a, t) => a + Number(t.amount), 0);
@@ -452,10 +455,11 @@ function vCalendar() {
   const tot = Object.values(byDay).reduce((a, b) => a + b, 0), stot = Object.values(svDay).reduce((a, b) => a + b, 0), wtot = Object.values(wdDay).reduce((a, b) => a + b, 0);
   return `<p class="note" style="text-align:right">이번 기간 지출 <b class="num" style="color:var(--ink)">${won(tot)}원</b>${stot ? ` · 저축·투자 <b class="num sv">${won(stot)}원</b>` : ''}${wtot ? ` · 꺼냄 <b class="num wd">${won(wtot)}원</b>` : ''}</p>
     <div class="cal"><div class="dow">${[...DOW].map((x) => `<span>${x}</span>`).join('')}</div><div class="grid">${cells}</div></div>
+    <div class="calleg">${daily ? `<span>하루 예산 약 <b class="num">${won(daily)}원</b></span><span><i class="lg ov"></i>넘은 날</span><span><i class="lg un"></i>안 넘은 날</span>` : '<span>예산안에 지출 예산을 넣으면 하루 예산과 비교해 색으로 보여줘요</span>'}<span><s class="svdot"></s>저축 넣음</span><span><s class="wddot"></s>꺼냄</span></div>
     <h2>${sel.getMonth() + 1}월 ${sel.getDate()}일 ${DOW[sel.getDay()]}요일<em>지출 ${won(sum)}원${ssum ? ` · 저축 ${won(ssum)}원` : ''}${wsum ? ` · 꺼냄 ${won(wsum)}원` : ''}</em></h2>
     <div class="list">${list.length ? list.map(txRow).join('') : '<div class="empty">이날 지출이 없어요.</div>'}</div>
     <button class="btn pri" type="button" id="addexp" style="margin-top:12px">+ 이날 지출·저축 기록</button>
-    ${stot || wtot ? '<p class="note"><s class="svdot" style="position:static;display:inline-block;margin-right:4px"></s>보라 점은 저축·투자에 넣거나 꺼낸 날이에요. 저축·투자는 지출 합계에 넣지 않아요.</p>' : ''}`;
+    ${stot || wtot ? '<p class="note">저축·투자는 지출 합계에 넣지 않아요.</p>' : ''}`;
 }
 function vStatus() {
   const exp = S.items.filter((x) => x.kind === 'fixed' || x.kind === 'variable');

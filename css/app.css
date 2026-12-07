@@ -170,8 +170,6 @@ nav.tabs button[aria-current=page]{color:var(--acc);font-weight:600}
 .rc-go{margin-top:18px;min-height:56px;border:0;border-radius:16px;background:var(--racc);color:#14110f;font-size:18px;font-weight:700}
 @media(prefers-reduced-motion:reduce){.rc-body,.recap .meter i{animation:none}}
 .sv{color:var(--c-saving)!important}
-.day{position:relative}.svdot{position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--c-saving);text-decoration:none}
-.day.sel .svdot{background:#fff}
 /* 총자산 추이 */
 .tchart{display:flex;align-items:flex-end;gap:6px;height:170px;padding:8px 6px 0;border:1px solid var(--line);border-radius:14px;background:var(--card)}
 .tchart div{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px}
@@ -185,3 +183,14 @@ nav.tabs button[aria-current=page]{color:var(--acc);font-weight:600}
 button.st.sb{width:100%;border:0;border-top:1px solid var(--line);background:none;text-align:left;font:inherit;color:inherit}
 .list>button.st.sb:first-child{border-top:0}
 .st .cnt{grid-column:1/-1;font-size:12px;color:var(--acc);text-align:right;margin-top:2px}
+/* 달력: 하루 예산 비교 색, 저축 넣기·꺼내기 점 */
+.day{position:relative}
+.day i.ov{color:light-dark(#d92d2d,#ff7a7a)}.day i.un{color:light-dark(#1d5bd8,#7fa8ff)}
+.day.sel i.ov,.day.sel i.un{color:#fff}
+.day .dots{position:absolute;top:4px;right:4px;display:flex;gap:2px}
+.svdot,.wddot{display:inline-block;width:6px;height:6px;border-radius:50%;text-decoration:none}
+.svdot{background:var(--c-saving)}.wddot{background:light-dark(#0d9488,#5fd1c8)}
+.day.sel .svdot,.day.sel .wddot{box-shadow:0 0 0 1.5px #fff}
+.calleg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--mute);margin:8px 2px 0;align-items:center}
+.calleg span{display:inline-flex;align-items:center;gap:4px}.calleg b{color:var(--ink);font-weight:600}
+.calleg .lg{width:10px;height:10px;border-radius:3px;display:inline-block}.calleg .lg.ov{background:light-dark(#d92d2d,#ff7a7a)}.calleg .lg.un{background:light-dark(#1d5bd8,#7fa8ff)}
