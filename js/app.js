@@ -504,6 +504,57 @@ function itemTxSheet(id) {
   });
 }
 
+/* ---------- 메모 자동완성 ---------- */
+/** 한글을 자음·모음 단위로 쪼갬: '메가' → 'ㅁㅔㄱㅏ', 겹모음·겹받침도 분해해서 'ㅁ', '멕'처럼 치는 중에도 맞춰 봄 */
+const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ', JUNG = 'ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ', JONG = ' ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ';
+const SPLIT = { 'ㅘ': 'ㅗㅏ', 'ㅙ': 'ㅗㅐ', 'ㅚ': 'ㅗㅣ', 'ㅝ': 'ㅜㅓ', 'ㅞ': 'ㅜㅔ', 'ㅟ': 'ㅜㅣ', 'ㅢ': 'ㅡㅣ', 'ㄳ': 'ㄱㅅ', 'ㄵ': 'ㄴㅈ', 'ㄶ': 'ㄴㅎ', 'ㄺ': 'ㄹㄱ', 'ㄻ': 'ㄹㅁ', 'ㄼ': 'ㄹㅂ', 'ㄽ': 'ㄹㅅ', 'ㄾ': 'ㄹㅌ', 'ㄿ': 'ㄹㅍ', 'ㅀ': 'ㄹㅎ', 'ㅄ': 'ㅂㅅ' };
+function jamo(str) {
+  let o = '';
+  for (const ch of String(str).toLowerCase()) {
+    const c = ch.charCodeAt(0) - 0xac00;
+    if (c >= 0 && c < 11172) { const jg = JONG[c % 28].trim(); o += CHO[Math.floor(c / 588)] + (SPLIT[JUNG[Math.floor((c % 588) / 28)]] || JUNG[Math.floor((c % 588) / 28)]) + (SPLIT[jg] || jg); }
+    else o += SPLIT[ch] || ch;
+  }
+  return o.replace(/\s+/g, ' ');
+}
+/** 이번 기간에 3번 이상 쓴 메모 (고른 항목에서 쓴 메모 먼저) */
+function frequentMemos(itemId) {
+  const cnt = {}, byItem = {};
+  for (const t of S.tx) { const m = (t.memo || '').trim(); if (!m) continue; cnt[m] = (cnt[m] || 0) + 1; (byItem[m] = byItem[m] || {})[t.item_id] = (byItem[m][t.item_id] || 0) + 1; }
+  return Object.keys(cnt).filter((m) => cnt[m] >= 3).map((m) => ({ m, n: cnt[m], mine: (byItem[m][itemId] || 0), item: Object.entries(byItem[m]).sort((a, b) => b[1] - a[1])[0][0] }))
+    .sort((a, b) => b.mine - a.mine || b.n - a.n);
+}
+function bindMemoAC(r, getPick, setPick) {
+  const inp = $('#tmemo', r), ghost = $('#tghost', r), box = $('#tsug', r);
+  let top = null;
+  const update = () => {
+    const v = inp.value, jv = jamo(v.trim());
+    const list = jv ? frequentMemos(getPick()).filter((x) => x.m !== v.trim() && jamo(x.m).startsWith(jv)) : [];
+    top = list[0] || null;
+    if (top) {
+      const exact = top.m.startsWith(v);
+      ghost.innerHTML = exact ? `<span class="typed">${esc(v)}</span>${esc(top.m.slice(v.length))}` : `<span class="typed">${esc(v)}</span> ${esc(top.m)}`;
+      box.hidden = false;
+      box.innerHTML = list.slice(0, 3).map((x, k) => `<button type="button" data-memo="${k}">${esc(x.m)}<small> ${x.n}회</small></button>`).join('') + '<span class="note">눌러서 입력</span>';
+      box.querySelectorAll('[data-memo]').forEach((b) => { b.onmousedown = (e) => e.preventDefault(); b.onclick = () => accept(list[+b.dataset.memo]); });
+    } else { ghost.innerHTML = ''; box.hidden = true; box.innerHTML = ''; }
+  };
+  const accept = (x) => {
+    if (!x) return;
+    inp.value = x.m; ghost.innerHTML = ''; box.hidden = true;
+    if (!getPick() && x.item && itemOf(x.item)) setPick(x.item);
+    inp.focus();
+  };
+  inp.addEventListener('input', update);
+  inp.addEventListener('compositionupdate', () => setTimeout(update, 0));
+  inp.addEventListener('blur', () => setTimeout(() => { ghost.innerHTML = ''; }, 150));
+  inp.addEventListener('focus', update);
+  inp.addEventListener('keydown', (e) => {
+    if (!top || e.isComposing) return;
+    if (e.key === 'Tab' || e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); accept(top); }
+  });
+}
+
 /** 수입·지출 기록 추가/수정 시트 */
 function txSheet({ type, itemId = null, date = null, tx = null }) {
   let wd = type === 'withdraw'; if (wd) type = 'expense';
@@ -523,7 +574,8 @@ function txSheet({ type, itemId = null, date = null, tx = null }) {
         <button type="button" data-wd="0" aria-pressed="${!wd}">넣기 (저축)</button><button type="button" data-wd="1" aria-pressed="${wd}">꺼내기</button></div>
         <p class="note" id="wdnote" style="margin:4px 0 0"></p></div>` : ''}
       <div class="fl"><label for="tdate">날짜</label><input class="f" type="date" id="tdate" value="${d0}" min="${S.period.start_date}" max="${S.period.end_date}"></div>
-      <div class="fl"><label for="tmemo">메모</label><input class="f" id="tmemo" maxlength="100" value="${esc(tx ? tx.memo || '' : '')}" placeholder="${type === 'income' ? '예: 12월 급여' : '예: 점심, 다이소'}"></div>
+      <div class="fl"><label for="tmemo">메모</label><div class="ac"><input class="f" id="tmemo" autocomplete="off" maxlength="100" value="${esc(tx ? tx.memo || '' : '')}" placeholder="${type === 'income' ? '예: 12월 급여' : '예: 점심, 다이소'}"><span class="ghost" id="tghost" aria-hidden="true"></span></div>
+        <div class="acs" id="tsug" hidden></div></div>
       <div class="err" id="terr" role="alert"></div>
       <div class="btns"><button class="btn pri" type="submit" id="tsave">${tx ? '고치기' : '저장'}</button>${tx ? '<button class="btn dan" type="button" id="tdel">삭제</button>' : ''}</div>
     </form>`, (r) => {
@@ -561,6 +613,7 @@ function txSheet({ type, itemId = null, date = null, tx = null }) {
     if (wdBox) wdBox.querySelectorAll('[data-wd]').forEach((b) => { b.onclick = () => { wd = b.dataset.wd === '1'; syncWd(); }; });
     r.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => { pick = b.dataset.pick; r.querySelectorAll('[data-pick]').forEach((x) => x.setAttribute('aria-pressed', x === b)); err.textContent = ''; syncWd(); }; });
     syncWd();
+    bindMemoAC(r, () => pick, (id) => { pick = id; r.querySelectorAll('[data-pick]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.pick === id))); syncWd(); });
     $('#txf', r).onsubmit = async (e) => {
       e.preventDefault();
       const code = cur.value;

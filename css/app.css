@@ -8,6 +8,7 @@
 --card:light-dark(#ffffff,#121426);--bad:light-dark(#c4171c,#ff7a7a);--ok:light-dark(#137a3b,#5fd18c);
 --c-income:#1d2bd8;--c-fixed:#d9773f;--c-variable:#20a37f;--c-saving:#7a3fb3}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 Inter,"Noto Sans KR",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
 button,input,select{font:inherit;color:inherit}
@@ -194,3 +195,10 @@ button.st.sb{width:100%;border:0;border-top:1px solid var(--line);background:non
 .calleg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--mute);margin:8px 2px 0;align-items:center}
 .calleg span{display:inline-flex;align-items:center;gap:4px}.calleg b{color:var(--ink);font-weight:600}
 .calleg .lg{width:10px;height:10px;border-radius:3px;display:inline-block}.calleg .lg.ov{background:light-dark(#d92d2d,#ff7a7a)}.calleg .lg.un{background:light-dark(#1d5bd8,#7fa8ff)}
+/* 메모 자동완성 */
+.ac{position:relative}
+.ac .ghost{position:absolute;left:13px;right:13px;top:50%;transform:translateY(-50%);font-size:16px;color:var(--mute);opacity:.6;white-space:pre;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.ac .ghost .typed{visibility:hidden}
+.acs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.acs button{border:1px solid var(--acc);background:var(--accs);color:var(--acc);border-radius:20px;padding:0 12px;min-height:36px;font-size:14px;font-weight:500}
+.acs small{font-weight:400;opacity:.75}.acs .note{margin:0;font-size:12px}
