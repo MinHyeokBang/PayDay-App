@@ -466,9 +466,11 @@ function vStatus() {
   const row = (x) => {
     const b = budgetOf(x), u = usedOf(x.id), sav = x.kind === 'saving';
     const [c, l] = sav ? ['save', b ? `${Math.round(u / b * 100)}%` : ''] : tier(u, b);
-    return `<div class="st"><span class="nm">${esc(x.name)}${l ? `<em class="pill t-${c}">${l}</em>` : ''}</span>
+    const n = S.tx.filter((t) => t.item_id === x.id).length;
+    return `<button type="button" class="st sb" data-itemtx="${esc(x.id)}" aria-label="${esc(x.name)} 사용 내역 보기"><span class="nm">${esc(x.name)}${l ? `<em class="pill t-${c}">${l}</em>` : ''}</span>
       <span class="num">${won(u)}<small> / ${won(b)}${Number(x.carry_in) > 0 ? ` (이월 ${won(x.carry_in)} 포함)` : ''}</small></span>
-      <span class="bar sm"><i class="t-${c}" style="width:${b ? Math.min(100, u / b * 100) : (u ? 100 : 0)}%"></i></span></div>`;
+      <span class="bar sm"><i class="t-${c}" style="width:${b ? Math.min(100, u / b * 100) : (u ? 100 : 0)}%"></i></span>
+      <span class="cnt">${n ? `${n}건 ›` : '기록 없음'}</span></button>`;
   };
   const grp = (k) => { const xs = S.items.filter((x) => x.kind === k); return xs.length ? `<h2>${KINDS[k].label}<em>${won(xs.reduce((a, x) => a + usedOf(x.id), 0))} / ${won(xs.reduce((a, x) => a + budgetOf(x), 0))}</em></h2><div class="list">${xs.map(row).join('')}</div>` : ''; };
   if (!S.items.some((x) => x.kind !== 'income')) return `<div class="soon"><b>지출 예산이 없어요</b>예산안 탭에서 지출 항목을 먼저 추가해 주세요.</div>`;
@@ -479,6 +481,26 @@ function vStatus() {
     <div class="legend"><span><i class="t-ok"></i>여유 ~60%</span><span><i class="t-warn"></i>주의 60~80%</span><span><i class="t-risk"></i>위험 80~100%</span><span><i class="t-over"></i>초과 100%~</span></div>
     ${grp('fixed')}${grp('variable')}${grp('saving')}
     <p class="note">저축/투자는 목표 대비 납입률이에요.</p>`;
+}
+
+/** 항목별 사용 내역: 현황에서 항목을 누르면 이번 기간 기록을 날짜순으로 */
+function itemTxSheet(id) {
+  const x = itemOf(id); if (!x) return;
+  const list = S.tx.filter((t) => t.item_id === id).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  const b = budgetOf(x), u = usedOf(id), sav = x.kind === 'saving', [c, l] = sav ? ['save', ''] : tier(u, b);
+  const left = b - u;
+  openSheet(`<h3>${esc(x.name)} <span class="note" style="font-size:14px">${KINDS[x.kind].label}</span></h3>
+    <p class="note" style="margin:0 0 6px">${sav ? '이번 기간 순저축' : '이번 기간 사용'} <b class="num" style="color:var(--ink)">${won(u)}원</b> / ${sav ? '목표' : '예산'} ${won(b)}원${l ? ` <em class="pill t-${c}">${l}</em>` : ''}</p>
+    ${b ? `<div class="bar"><i class="t-${c}" style="width:${Math.min(100, Math.max(0, u) / b * 100)}%"></i></div>
+    <p class="note" style="margin:2px 0 0">${sav ? (left > 0 ? `목표까지 ${won(left)}원 남았어요` : '목표를 채웠어요') : (left >= 0 ? `${won(left)}원 남았어요` : `${won(-left)}원 초과했어요`)}</p>` : ''}
+    <h2>${list.length}건</h2>
+    <div class="list">${list.length ? list.map((t) => { const d = parseYmd(t.date); return `<button class="tx" type="button" data-itx="${esc(t.id)}">
+      <span class="nm">${d.getMonth() + 1}월 ${d.getDate()}일 ${DOW[d.getDay()]}<small>${esc(t.memo || '메모 없음')}</small>${t.currency ? `<small class="fx">${esc(fxText(t))}</small>` : ''}</span>
+      <span class="num${t.type === 'withdraw' ? ' wd' : sav ? ' sv' : ''}">${t.type === 'withdraw' ? '꺼냄 ↙ ' : sav ? '↗ ' : '−'}${won(t.amount)}</span></button>`; }).join('') : '<div class="empty">이번 기간에 기록이 없어요.</div>'}</div>
+    <button class="btn pri" type="button" id="itadd" style="margin-top:12px">+ ${esc(x.name)} 기록 추가</button>`, (r) => {
+    r.querySelectorAll('[data-itx]').forEach((bt) => { bt.onclick = () => { const t = S.tx.find((y) => y.id === bt.dataset.itx); if (!t) return; closeSheet(); setTimeout(() => txSheet({ type: t.type, tx: t }), 250); }; });
+    $('#itadd', r).onclick = () => { closeSheet(); setTimeout(() => txSheet({ type: 'expense', itemId: id }), 250); };
+  });
 }
 
 /** 수입·지출 기록 추가/수정 시트 */
@@ -1190,6 +1212,7 @@ $('#app').addEventListener('click', (e) => {
   else if (b.id === 'addexp') txSheet({ type: 'expense', date: S.day });
   else if (b.dataset.addtx) txSheet({ type: 'income', itemId: b.dataset.addtx });
   else if (b.dataset.hist) histSheet(b.dataset.hist);
+  else if (b.dataset.itemtx) itemTxSheet(b.dataset.itemtx);
   else if (b.dataset.tx) { const t = S.tx.find((x) => x.id === b.dataset.tx); if (t) txSheet({ type: t.type, tx: t }); }
   else if (b.dataset.btab) { S.btab = b.dataset.btab; render(); }
   else if (b.dataset.ksub) { S.ksub = b.dataset.ksub; render(); }
