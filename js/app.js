@@ -313,7 +313,7 @@ function vSummary() {
   return `<section class="sum">
     <div class="donut" style="background:${bg}" role="img" aria-label="지출과 저축 예산 비중"><span><span>예산 합계<b>${won(out / 10000)}만</b></span></span></div>
     <div>
-      <div class="kv"><span><i style="background:var(--c-income)"></i>수입</span><span class="num">${won(inc)}</span></div>
+      <div class="kv"><span><i style="background:var(--c-income)"></i>예상 수입</span><span class="num">${won(inc)}</span></div>
       <div class="kv"><span><i style="background:var(--c-fixed)"></i>고정지출</span><span class="num">${won(fx)}</span></div>
       <div class="kv"><span><i style="background:var(--c-variable)"></i>변동지출</span><span class="num">${won(va)}</span></div>
       <div class="kv"><span><i style="background:var(--c-saving)"></i>저축/투자</span><span class="num">${won(sv)}</span></div>
@@ -333,7 +333,7 @@ function vBudget() {
       <button type="button" data-btab="income" aria-pressed="${S.btab === 'income'}">수입</button>
       <button type="button" data-btab="expense" aria-pressed="${S.btab === 'expense'}">지출</button></div>
     ${S.btab === 'expense' ? `<div class="seg sub" role="group" aria-label="지출 종류">${['fixed', 'variable', 'saving'].map((k) => `<button type="button" data-ksub="${k}" aria-pressed="${S.ksub === k}">${KINDS[k].label}</button>`).join('')}</div>` : ''}
-    <h2>내 ${K.label} 예산<em>${won(sumKind(kind))}원</em></h2>
+    <h2>${kind === 'income' ? '이번 기간 예상 수입' : `내 ${K.label} 예산`}<em>${won(sumKind(kind))}원</em></h2>
     <div class="list">${mine.length ? mine.map((x) => `<div class="it">
         <span class="nm">${esc(x.name)}${Number(x.carry_in) > 0 ? `<small>${won(x.amount)} + 이월 ${won(x.carry_in)}</small>` : ''}</span>
         <input class="f num" inputmode="numeric" data-money data-amt="${esc(x.id)}" value="${x.amount ? won(x.amount) : ''}" placeholder="0" aria-label="${esc(x.name)} 금액">
