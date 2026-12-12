@@ -202,3 +202,4 @@ button.st.sb{width:100%;border:0;border-top:1px solid var(--line);background:non
 .acs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
 .acs button{border:1px solid var(--acc);background:var(--accs);color:var(--acc);border-radius:20px;padding:0 12px;min-height:36px;font-size:14px;font-weight:500}
 .acs small{font-weight:400;opacity:.75}.acs .note{margin:0;font-size:12px}
+.st.off{opacity:.55}.st.off .num{text-decoration:line-through;text-decoration-thickness:1px}

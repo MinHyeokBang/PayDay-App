@@ -829,6 +829,8 @@ function rateAt(code, date) {
   return S.ratesAt[k];
 }
 /** 기간 p 끝 시점 총자산: 그 기간까지의 평가액(있으면) + 이후 입금, 없으면 원금. 외화는 기간 말(진행 중이면 오늘) 환율 */
+/** 총자산에서 뺄 자산 이름들 (프로필에 저장) */
+const hiddenSet = () => new Set((S.profile && S.profile.hidden_assets) || []);
 function totalAt(p) {
   const start = Object.fromEntries(S.periods.map((x) => [x.id, x.start_date]));
   const upto = (pid) => (start[pid] || '') <= p.start_date;
@@ -836,8 +838,9 @@ function totalAt(p) {
   const names = new Set([...(S.opening || []).map((o) => o.name), ...Object.values(item)]);
   if (S.all.tx.length) names.add(CASH);
   const today = ymd(new Date()), date = p.end_date < today ? p.end_date : today;
-  let total = 0;
+  let total = 0; const H = hiddenSet();
   for (const n of names) {
+    if (H.has(n)) continue;
     const o = (S.opening || []).find((x) => x.name === n), deps = [], fx = {};
     let krw = 0, fxCost = 0;
     if (o) { if (n !== CASH && o.currency && o.fx_amount) { fx[o.currency] = (fx[o.currency] || 0) + Number(o.fx_amount); fxCost += Number(o.amount); } else krw += Number(o.amount); }
@@ -888,20 +891,20 @@ function vHistory() {
   const done = stats.filter((x) => x.ended && x.inc);
   const rate = done.length ? done.reduce((a, x) => a + (x.inc - x.expU) / x.inc, 0) / done.length : null;
   const totalSave = stats.reduce((a, x) => a + x.savU, 0);
-  const book = assetBook();
-  const inv = book.filter((b) => !b.cash), cashB = book.find((b) => b.cash);
-  const V = book.reduce((a, b) => a + b.value, 0), P = inv.reduce((a, b) => a + b.principal, 0), G = inv.reduce((a, b) => a + b.gain, 0);
+  const book = assetBook(), H = hiddenSet(), shown = book.filter((b) => !H.has(b.name)), nOff = book.length - shown.length;
+  const inv = shown.filter((b) => !b.cash), cashB = shown.find((b) => b.cash);
+  const V = shown.reduce((a, b) => a + b.value, 0), P = inv.reduce((a, b) => a + b.principal, 0), G = inv.reduce((a, b) => a + b.gain, 0);
   const howTxt = (b) => b.cash ? (b.how === 'val' ? `${(() => { const vp = S.periods.find((x) => x.start_date === b.valAt); const e = vp ? parseYmd(vp.end_date) : parseYmd(b.valAt); return `${e.getMonth() + 1}/${e.getDate()}`; })()} 실제 잔액 + 이후 수입·지출` : '시작 잔액 + 수입 − 지출 − 저축 + 꺼낸 돈') : b.how === 'fx' ? `오늘 환율 · ${Object.entries(b.fx).map(([c, f]) => `${Number(f).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}${CUR[c] ? CUR[c][2] : c}`).join(' ')}` : b.how === 'fxwait' ? '환율 불러오는 중' : b.how === 'val' ? `${(() => { const vp = S.periods.find((x) => x.start_date === b.valAt); const e = vp ? parseYmd(vp.end_date) : parseYmd(b.valAt); return `${e.getMonth() + 1}/${e.getDate()}`; })()} 평가액 + 이후 저축` : '원금 기준 (평가액 미입력)';
-  return `<section class="hero"><div class="lbl">총 자산 (평가액 기준)</div>
+  return `<section class="hero"><div class="lbl">총 자산 (평가액 기준${nOff ? ` · ${nOff}개 제외` : ''})</div>
     <div class="big num">${won(V)}<span> 원</span></div>
     <div class="lbl">${cashB ? `입출금 통장 ${won(cashB.value)}원 · ` : ''}저축·투자 원금 ${won(P)}원 · 수익 <span class="${G < 0 ? 'neg' : G > 0 ? 'pos' : ''}">${signWon(G)}원 ${pct(G, P)}</span>${rate != null ? ` · 평균 저축률 ${Math.round(rate * 100)}%` : ''}</div></section>
-    ${book.length ? `<h2>자산별<em><button type="button" class="lnk" id="oaedit">시작 자산 수정</button></em></h2><div class="list">${book.map((b) => `<div class="st"><span class="nm">${esc(b.name)}<small class="how">${esc(howTxt(b))}</small></span>
+    ${book.length ? `<h2>자산별<em><button type="button" class="lnk" id="hidpick">총자산에 넣을 자산 고르기</button> · <button type="button" class="lnk" id="oaedit">시작 자산 수정</button></em></h2><div class="list">${book.map((b) => `<div class="st${H.has(b.name) ? ' off' : ''}"><span class="nm">${esc(b.name)}${H.has(b.name) ? '<em class="pill t-none">총자산 제외</em>' : ''}<small class="how">${esc(howTxt(b))}</small></span>
       <span class="num ${b.value < 0 ? 'neg' : ''}">${b.value < 0 ? '−' : ''}${won(Math.abs(b.value))}${b.cash ? (b.gain ? `<small class="sub">기록과 차이 ${signWon(b.gain)}</small>` : '') : `<small class="sub">원금 ${won(b.principal)}${b.gain ? ` · <span class="${b.gain < 0 ? 'neg' : 'pos'}">${signWon(b.gain)} ${pct(b.gain, b.principal)}</span>` : ''}</small>`}</span></div>`).join('')}</div>`
       : `<p class="note"><button type="button" class="lnk" id="oaedit">이미 모아 둔 자산 입력하기</button></p>`}
     <p class="note">외화는 오늘 환율로 자동 계산돼요. CMA·ETF·주식 등은 기간 카드를 눌러 기간 말 평가액을 적으면 반영돼요.</p>
     ${(() => {
       if (!stats.length) return '';
-      const chron = stats.slice().reverse(), base = (S.opening || []).reduce((a, o) => a + Number(o.amount), 0);
+      const chron = stats.slice().reverse(), base = (S.opening || []).filter((o) => !H.has(o.name)).reduce((a, o) => a + Number(o.amount), 0);
       const pts = [{ lab: '시작', v: base }].concat(chron.map((x) => ({ lab: `${parseYmd(x.p.start_date).getMonth() + 1}월`, v: totalAt(x.p), on: !x.ended })));
       for (let k = 0; k < chron.length; k++) chron[k].T = pts[k + 1].v, chron[k].prev = pts[k].v, chron[k].first = k === 0;
       const mx = Math.max(1, ...pts.map((q) => Math.abs(q.v)));
@@ -995,6 +998,25 @@ async function saveVals(p, r) {
   for (const id of drop) { const { error } = await sb.from('asset_valuations').delete().eq('id', id); if (error) throw error; }
   const v = await sb.from('asset_valuations').select('*'); if (v.error) throw v.error;
   S.all.vals = v.data || [];
+}
+
+/** 총자산에 넣을 자산 고르기 */
+function hiddenSheet() {
+  const book = assetBook(), H = hiddenSet();
+  openSheet(`<h3>총자산에 넣을 자산</h3>
+    <p class="note" style="margin:0 0 10px">체크를 끈 자산은 총자산, 총자산 추이, 기간별 증감 계산에서 빠져요. 기록과 자산별 목록에는 그대로 남아요.</p>
+    <div class="list">${book.map((b) => `<label class="hl" style="cursor:pointer"><input type="checkbox" class="ck" data-hn="${esc(b.name)}" ${H.has(b.name) ? '' : 'checked'}><span class="nm">${esc(b.name)}</span><span class="num">${won(b.value)}</span></label>`).join('')}</div>
+    <div class="err" id="hderr" role="alert"></div>
+    <button class="btn pri" type="button" id="hdsave" style="margin-top:12px">저장</button>`, (r) => {
+    $('#hdsave', r).onclick = async () => {
+      const off = [...r.querySelectorAll('[data-hn]')].filter((c) => !c.checked).map((c) => c.dataset.hn);
+      const keep = [...H].filter((n) => !book.some((b) => b.name === n));
+      const btn = $('#hdsave', r); btn.disabled = true;
+      const { data, error } = await sb.from('profiles').update({ hidden_assets: [...keep, ...off] }).eq('user_id', S.session.user.id).select().single();
+      if (error) { $('#hderr', r).textContent = /hidden_assets|column|schema cache/i.test(error.message || '') ? '이 기능용 SQL(007_hidden_assets.sql)을 Supabase에서 먼저 실행해 주세요' : fail(error); btn.disabled = false; return; }
+      S.profile = data; closeSheet(); render(); toast(off.length ? `${off.length}개 자산을 총자산에서 뺐어요` : '모든 자산을 총자산에 넣었어요');
+    };
+  });
 }
 
 /** 다음 기간을 찾거나 만들고, 비어 있으면 이번 기간 예산안을 복사 */
@@ -1275,6 +1297,7 @@ $('#app').addEventListener('click', (e) => {
   else if (b.dataset.del) delItem(b.dataset.del);
   else if (b.id === 'gear') settingsSheet();
   else if (b.id === 'oaedit') assetsSheet();
+  else if (b.id === 'hidpick') hiddenSheet();
   else if (b.id === 'oaskip') loadPeriod();
 });
 
