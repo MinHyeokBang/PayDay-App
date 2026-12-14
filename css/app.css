@@ -203,3 +203,9 @@ button.st.sb{width:100%;border:0;border-top:1px solid var(--line);background:non
 .acs button{border:1px solid var(--acc);background:var(--accs);color:var(--acc);border-radius:20px;padding:0 12px;min-height:36px;font-size:14px;font-weight:500}
 .acs small{font-weight:400;opacity:.75}.acs .note{margin:0;font-size:12px}
 .st.off{opacity:.55}.st.off .num{text-decoration:line-through;text-decoration-thickness:1px}
+/* 끝난 기간 예산 잠금 */
+.lockmsg{margin:14px 0 0;padding:10px 12px;border-radius:12px;background:var(--soft);font-size:13px;color:var(--mute);line-height:1.5}
+.it .lockv{text-align:right;padding-right:4px;white-space:nowrap}
+/* 정산 마지막 컷 버튼 */
+.recap .rc-go{width:100%}.recap .rc-go.ghost{background:none;border:1.5px solid rgba(255,255,255,.6);color:#fff;margin-top:10px}
+.recap .rc-link{border:0;background:none;color:#fff;opacity:.8;text-decoration:underline;font-size:15px;min-height:44px;margin-top:6px}

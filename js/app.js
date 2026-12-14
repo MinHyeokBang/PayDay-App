@@ -194,8 +194,8 @@ async function loadPeriod() {
     await loadPeriods();
     await openPeriod(S.cur);
     S.view = 'main'; render();
-    if (!S.items.length) await offerCopy();
-    else maybeRecap();
+    const shown = await maybeRecap();
+    if (!shown && !S.items.length) await offerCopy();
   } catch (e) { S.view = 'error'; S.err = fail(e); render(); }
 }
 async function goPeriod(step) {
@@ -228,6 +228,7 @@ async function offerCopy() {
 }
 
 async function addItem(kind, name, isCustom) {
+  if (budgetLocked()) { toast('끝난 기간의 예산안은 바꿀 수 없어요'); return; }
   name = name.trim().slice(0, 30);
   if (!name) return;
   if (S.items.some((x) => x.kind === kind && x.name === name)) { toast('이미 있는 항목이에요'); return; }
@@ -251,6 +252,7 @@ function saveText() {
   return '✓ 입력한 내용은 자동으로 저장돼요';
 }
 async function setAmount(id, v, quiet) {
+  if (budgetLocked()) return;
   const it = S.items.find((x) => x.id === id); if (!it) return;
   if (Number(it.amount) === v) { if (!quiet) render(); return; }
   const old = it.amount; it.amount = v; if (!quiet) render();
@@ -260,6 +262,7 @@ async function setAmount(id, v, quiet) {
   if (n === saveN) saveState('saved');
 }
 async function delItem(id) {
+  if (budgetLocked()) { toast('끝난 기간의 예산안은 바꿀 수 없어요'); return; }
   const i = S.items.findIndex((x) => x.id === id); if (i < 0) return;
   const it = S.items[i];
   const { error } = await sb.from('budget_items').delete().eq('id', id);
@@ -319,9 +322,11 @@ function vSummary() {
       <div class="kv"><span><i style="background:var(--c-saving)"></i>저축/투자</span><span class="num">${won(sv)}</span></div>
       <div class="kv big"><span>남는 돈</span><span class="num ${left < 0 ? 'neg' : ''}">${left < 0 ? '−' : ''}${won(Math.abs(left))}</span></div>
     </div></section>
-    <p id="savest" class="savest ${S.save || ''}" role="status">${saveText()}</p>`;
+    ${budgetLocked() ? '' : `<p id="savest" class="savest ${S.save || ''}" role="status">${saveText()}</p>`}`;
 }
+const budgetLocked = () => !!S.period && isEnded(S.period);
 function vBudget() {
+  const lock = budgetLocked();
   const kind = S.btab === 'income' ? 'income' : S.ksub;
   const K = KINDS[kind];
   const mine = S.items.filter((x) => x.kind === kind);
@@ -333,17 +338,18 @@ function vBudget() {
       <button type="button" data-btab="income" aria-pressed="${S.btab === 'income'}">수입</button>
       <button type="button" data-btab="expense" aria-pressed="${S.btab === 'expense'}">지출</button></div>
     ${S.btab === 'expense' ? `<div class="seg sub" role="group" aria-label="지출 종류">${['fixed', 'variable', 'saving'].map((k) => `<button type="button" data-ksub="${k}" aria-pressed="${S.ksub === k}">${KINDS[k].label}</button>`).join('')}</div>` : ''}
+    ${lock ? '<p class="lockmsg">🔒 끝난 기간의 예산안은 바꿀 수 없어요. 그때 세운 예산 기준으로 초과·여유가 기록돼요. 수입·지출 기록은 계속 고칠 수 있어요.</p>' : ''}
     <h2>${kind === 'income' ? '이번 기간 예상 수입' : `내 ${K.label} 예산`}<em>${won(sumKind(kind))}원</em></h2>
     <div class="list">${mine.length ? mine.map((x) => `<div class="it">
         <span class="nm">${esc(x.name)}${Number(x.carry_in) > 0 ? `<small>${won(x.amount)} + 이월 ${won(x.carry_in)}</small>` : ''}</span>
-        <input class="f num" inputmode="numeric" data-money data-amt="${esc(x.id)}" value="${x.amount ? won(x.amount) : ''}" placeholder="0" aria-label="${esc(x.name)} 금액">
-        <button class="del" type="button" data-del="${esc(x.id)}" aria-label="${esc(x.name)} 삭제">×</button></div>`).join('')
-      : `<div class="empty">아래에서 항목을 눌러 추가하세요.</div>`}</div>
-    <h2>항목 추가${K.custom ? `<em>기타 ${customN}/${CUSTOM_MAX}</em>` : ''}</h2>
+        ${lock ? `<span class="num lockv">${won(x.amount)}</span><span></span>` : `<input class="f num" inputmode="numeric" data-money data-amt="${esc(x.id)}" value="${x.amount ? won(x.amount) : ''}" placeholder="0" aria-label="${esc(x.name)} 금액">
+        <button class="del" type="button" data-del="${esc(x.id)}" aria-label="${esc(x.name)} 삭제">×</button>`}</div>`).join('')
+      : `<div class="empty">${lock ? '이 기간에는 예산안이 없었어요.' : '아래에서 항목을 눌러 추가하세요.'}</div>`}</div>
+    ${lock ? '' : `<h2>항목 추가${K.custom ? `<em>기타 ${customN}/${CUSTOM_MAX}</em>` : ''}</h2>
     <div class="chips">${left.map((p) => `<button type="button" data-add="${esc(p)}">+ ${esc(p)}</button>`).join('')}
       ${K.custom ? `<button type="button" class="custom" id="addc" ${customN >= CUSTOM_MAX ? 'disabled' : ''}>+ 기타(직접입력)</button>` : ''}
       ${!left.length && !K.custom ? '<span class="note">모든 항목을 추가했어요.</span>' : ''}</div>
-    <p class="note">따로 저장 버튼은 없어요. 금액을 입력하면 자동으로 저장되고, 다음 기간에는 그대로 가져오거나 새로 쓸 수 있어요.</p>`;
+    <p class="note">따로 저장 버튼은 없어요. 금액을 입력하면 자동으로 저장되고, 다음 기간에는 그대로 가져오거나 새로 쓸 수 있어요.</p>`}`;
 }
 function customSheet(kind) {
   openSheet(`<h3>${KINDS[kind].label} 기타 항목 추가</h3>
@@ -1119,11 +1125,18 @@ function markRecap(id) { try { const a = seenRecaps(); if (!a.includes(id)) { a.
 async function maybeRecap() {
   try {
     const ended = S.periods.filter((p) => isEnded(p)).sort((a, b) => (a.start_date < b.start_date ? 1 : -1));
-    const p = ended[0]; if (!p || seenRecaps().includes(p.id)) return;
+    const p = ended[0]; if (!p || seenRecaps().includes(p.id)) return false;
     if (!S.all) await loadAll();
-    const x = periodStats(p); if (x.empty || !x.rows.some((r) => r.x.kind !== 'income')) return;
-    showRecap(p);
-  } catch (e) { /* 정산 화면은 실패해도 앱 사용에 지장 없음 */ }
+    const x = periodStats(p); if (x.empty || !x.rows.some((r) => r.x.kind !== 'income')) return false;
+    showRecap(p, { onClose: () => { if (S.cur && S.period.id === S.cur.id && !S.items.length) offerCopy(); } });
+    return true;
+  } catch (e) { return false; /* 정산 화면은 실패해도 앱 사용에 지장 없음 */ }
+}
+/** 정산 → 새 기간 예산 세우기: 현재 기간 예산안 탭으로, 비어 있으면 지난 예산안 가져오기 창 */
+async function goNewBudget() {
+  try { if (S.cur && S.period.id !== S.cur.id) await openPeriod(S.cur); } catch (e) { toast(fail(e)); return; }
+  S.tab = 'budget'; render(); window.scrollTo(0, 0);
+  if (!S.items.length) await offerCopy(); else toast('새 기간 예산안이에요. 정산을 참고해서 고쳐 보세요');
 }
 function recapData(p) {
   const x = periodStats(p);
@@ -1136,8 +1149,9 @@ function recapData(p) {
   const nth = S.periods.filter((q) => q.start_date <= p.start_date && !periodStats(q).empty).length;
   return { x, total, done, rate: total ? Math.round(done / total * 100) : 0, over, saved, okSav, sav, nth, left: exp.reduce((a, r) => a + r.left, 0) };
 }
-function showRecap(p) {
+function showRecap(p, opts = {}) {
   const d = recapData(p), s = parseYmd(p.start_date), e = parseYmd(p.end_date);
+  const canCarry = d.x.ended && d.x.carryable.length > 0;
   const lst = (rs, f) => rs.slice(0, 5).map((r) => `<li><span>${esc(r.x.name)}</span><b class="num">${f(r)}</b></li>`).join('') + (rs.length > 5 ? `<li class="more">외 ${rs.length - 5}개</li>` : '');
   const slides = [
     { c: 'rc-1', h: `<p class="k">${s.getMonth() + 1}월 ${s.getDate()}일 ~ ${e.getMonth() + 1}월 ${e.getDate()}일</p>
@@ -1153,9 +1167,11 @@ function showRecap(p) {
     { c: 'rc-save', h: d.saved.length ? `<p class="k">잘 아낀 항목</p><h2>${d.saved.length}개 항목은<br>여유롭게 절약했어요</h2>
       <ul>${lst(d.saved, (r) => `${won(r.b - r.u)}원 남김`)}</ul>${d.left > 0 ? `<p class="sm">지출 예산에서 총 <b>${won(d.left)}원</b>이 남았어요. 기록에서 다음 기간으로 이월할 수 있어요.</p>` : ''}`
       : `<p class="k">잘 아낀 항목</p><h2>이번엔 넉넉히 남긴<br>항목이 없었어요</h2><p class="sm">예산을 알뜰하게 꽉 채워 썼어요.</p>` },
-    { c: 'rc-end', h: `<p class="k">정산 끝</p><h2>자세한 기록은<br>기록보기에서 볼 수 있어요</h2>
-      <p class="sm">항목별 사용 내역, 이월, 자산 평가액 입력까지 한 번에 할 수 있어요.</p>
-      <button class="rc-go" type="button" id="rcgo">기록 보러가기</button>` },
+    { c: 'rc-end', h: `<p class="k">정산 끝</p><h2>이제 다음 기간을<br>준비해 볼까요?</h2>
+      <p class="sm">${canCarry ? `남은 돈 <b>${won(d.x.carryable.reduce((a, r) => a + r.left, 0))}원</b>을 다음 기간으로 이월하고, ` : ''}정산 결과를 보고 새 기간 예산을 세워 보세요.</p>
+      ${canCarry ? '<button class="rc-go" type="button" id="rccarry">남은 돈 이월하기</button>' : ''}
+      <button class="rc-go ${canCarry ? 'ghost' : ''}" type="button" id="rcbudget">새 기간 예산 세우기</button>
+      <button class="rc-link" type="button" id="rcgo">기록 전체 보기</button>` },
   ];
   let i = 0;
   const el = document.createElement('div'); el.className = 'recap'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', '기간 정산');
@@ -1173,13 +1189,15 @@ function showRecap(p) {
       cnt.textContent = '0'; requestAnimationFrame(step);
     }
   };
-  const close = () => { markRecap(p.id); el.remove(); document.removeEventListener('keydown', key); };
+  const close = (after = true) => { markRecap(p.id); el.remove(); document.removeEventListener('keydown', key); if (after && opts.onClose) opts.onClose(); };
   const go = (k) => { i = Math.max(0, Math.min(slides.length - 1, i + k)); draw(); };
   const key = (ev) => { if (ev.key === 'ArrowRight') go(1); else if (ev.key === 'ArrowLeft') go(-1); else if (ev.key === 'Escape') close(); };
   el.addEventListener('click', (ev) => {
     const t = ev.target;
     if (t.closest('.rc-x')) return close();
-    if (t.closest('#rcgo')) { close(); S.tab = 'history'; render(); setTimeout(() => histSheet(p.id), 300); return; }
+    if (t.closest('#rcgo')) { close(false); S.tab = 'history'; S.all = null; render(); return; }
+    if (t.closest('#rccarry')) { close(false); S.tab = 'history'; render(); setTimeout(() => histSheet(p.id), 300); return; }
+    if (t.closest('#rcbudget')) { close(false); goNewBudget(); return; }
     if (t.closest('.rc-next')) return go(1);
     if (t.closest('.rc-prev')) return go(-1);
     if (t.closest('button,a,li')) return;
