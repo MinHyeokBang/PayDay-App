@@ -209,3 +209,5 @@ button.st.sb{width:100%;border:0;border-top:1px solid var(--line);background:non
 /* 정산 마지막 컷 버튼 */
 .recap .rc-go{width:100%}.recap .rc-go.ghost{background:none;border:1.5px solid rgba(255,255,255,.6);color:#fff;margin-top:10px}
 .recap .rc-link{border:0;background:none;color:#fff;opacity:.8;text-decoration:underline;font-size:15px;min-height:44px;margin-top:6px}
+.it .nm small.prev{color:var(--mute);opacity:.8;font-weight:400;white-space:normal;line-height:1.35;margin-top:2px}
+.it input::placeholder{color:var(--mute);opacity:.5}

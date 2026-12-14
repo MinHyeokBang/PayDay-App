@@ -186,8 +186,20 @@ async function loadPeriods() {
 /** 기간 열기: 예산안 항목과 수입·지출 기록을 함께 불러옴 */
 async function openPeriod(p) {
   S.period = p; S.day = null;
-  await Promise.all([loadItems(), loadTx()]);
+  await Promise.all([loadItems(), loadTx(), loadPrev()]);
 }
+/** 바로 전 기간의 예산·실제 사용액 (새 예산 쓸 때 참고용) */
+async function loadPrev() {
+  S.prev = null;
+  const prev = (S.periods || []).filter((x) => x.start_date < S.period.start_date).sort((a, b) => (a.start_date < b.start_date ? 1 : -1))[0];
+  if (!prev) return;
+  const [a, b] = await Promise.all([sb.from('budget_items').select('*').eq('period_id', prev.id), sb.from('transactions').select('*').eq('period_id', prev.id)]);
+  if (a.error || b.error) return;
+  const used = {};
+  for (const t of b.data || []) used[t.item_id] = (used[t.item_id] || 0) + sgn(t) * Number(t.amount);
+  S.prev = { p: prev, by: Object.fromEntries((a.data || []).map((x) => [x.kind + '|' + x.name, { b: Number(x.amount) + Number(x.carry_in || 0), u: used[x.id] || 0 }])) };
+}
+const prevOf = (x) => (S.prev && S.prev.by[x.kind + '|' + x.name]) || null;
 async function loadPeriod() {
   try {
     S.cur = await ensurePeriod(new Date());
@@ -341,8 +353,8 @@ function vBudget() {
     ${lock ? '<p class="lockmsg">🔒 끝난 기간의 예산안은 바꿀 수 없어요. 그때 세운 예산 기준으로 초과·여유가 기록돼요. 수입·지출 기록은 계속 고칠 수 있어요.</p>' : ''}
     <h2>${kind === 'income' ? '이번 기간 예상 수입' : `내 ${K.label} 예산`}<em>${won(sumKind(kind))}원</em></h2>
     <div class="list">${mine.length ? mine.map((x) => `<div class="it">
-        <span class="nm">${esc(x.name)}${Number(x.carry_in) > 0 ? `<small>${won(x.amount)} + 이월 ${won(x.carry_in)}</small>` : ''}</span>
-        ${lock ? `<span class="num lockv">${won(x.amount)}</span><span></span>` : `<input class="f num" inputmode="numeric" data-money data-amt="${esc(x.id)}" value="${x.amount ? won(x.amount) : ''}" placeholder="0" aria-label="${esc(x.name)} 금액">
+        <span class="nm">${esc(x.name)}${Number(x.carry_in) > 0 ? `<small>${won(x.amount)} + 이월 ${won(x.carry_in)}</small>` : ''}${(() => { const pv = !lock && prevOf(x); return pv ? `<small class="prev">지난 ${x.kind === 'income' ? '예상' : '예산'} ${won(pv.b)}<br>${''}${x.kind === 'income' ? '받음' : x.kind === 'saving' ? '넣음' : '씀'} ${won(pv.u)}</small>` : ''; })()}</span>
+        ${lock ? `<span class="num lockv">${won(x.amount)}</span><span></span>` : `<input class="f num" inputmode="numeric" data-money data-amt="${esc(x.id)}" value="${x.amount ? won(x.amount) : ''}" placeholder="${(() => { const pv = prevOf(x); return pv ? won(pv.b) : '0'; })()}" aria-label="${esc(x.name)} 금액">
         <button class="del" type="button" data-del="${esc(x.id)}" aria-label="${esc(x.name)} 삭제">×</button>`}</div>`).join('')
       : `<div class="empty">${lock ? '이 기간에는 예산안이 없었어요.' : '아래에서 항목을 눌러 추가하세요.'}</div>`}</div>
     ${lock ? '' : `<h2>항목 추가${K.custom ? `<em>기타 ${customN}/${CUSTOM_MAX}</em>` : ''}</h2>
