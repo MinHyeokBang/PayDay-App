@@ -11,7 +11,7 @@ const KINDS = {
   income:   { label: '수입',     presets: ['급여', '부업', '이자/배당', '증여'], custom: true },
   fixed:    { label: '고정지출', presets: ['주거/관리비', '통신', '보험', '구독서비스', '교통비'], custom: true },
   variable: { label: '변동지출', presets: ['식비', '외식/배달', '카페/간식', '생활', '쇼핑', '미용', '의료/건강', '문화/여가', '여행', '경조사/선물'], custom: true },
-  saving:   { label: '저축/투자', presets: ['ISA', 'CMA', '연금저축/IRP', '국내주식', '해외주식', 'ETF/펀드', '주택청약', '비상금', '예금', '적금', '외화'], custom: false },
+  saving:   { label: '저축/투자', presets: ['ISA', 'CMA', '연금저축/IRP', '국내주식', '해외주식', 'ETF/펀드', '주택청약', '비상금', '예금', '적금', '외화'], custom: true },
 };
 const CUSTOM_MAX = 10;
 /* 외화: [코드, 이름, 기호, 소수 자릿수] */
@@ -422,7 +422,7 @@ function vBudget() {
 }
 function customSheet(kind) {
   openSheet(`<h3>${KINDS[kind].label} 기타 항목 추가</h3>
-    <form id="cf" novalidate><div class="fl"><label for="cn">항목 이름 (30자까지)</label><input class="f" id="cn" maxlength="30" placeholder="예: 반려동물"></div>
+    <form id="cf" novalidate><div class="fl"><label for="cn">항목 이름 (30자까지)</label><input class="f" id="cn" maxlength="30" placeholder="${kind === 'saving' ? '예: 코인, 금 투자' : '예: 반려동물'}"></div>
     <div class="err" id="cnerr"></div><button class="btn pri" type="submit">추가</button></form>`, (r) => {
     const i = $('#cn', r); setTimeout(() => i.focus(), 200);
     i.addEventListener('input', () => { $('#cnerr', r).textContent = ''; });
@@ -430,6 +430,7 @@ function customSheet(kind) {
       e.preventDefault(); const v = i.value.trim();
       if (!v) { $('#cnerr', r).textContent = '이름을 적어 주세요'; return; }
       if (S.items.some((x) => x.kind === kind && x.name === v)) { $('#cnerr', r).textContent = '이미 있는 항목이에요'; return; }
+      if (kind === 'saving' && v === CASH) { $('#cnerr', r).textContent = '입출금 통장은 앱이 자동으로 계산해요. 다른 이름을 써 주세요'; return; }
       closeSheet(); await addItem(kind, v, true);
     };
   });
