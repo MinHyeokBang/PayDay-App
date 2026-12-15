@@ -1,5 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { MANUAL } from './manual.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -208,6 +209,7 @@ async function loadPeriod() {
     S.view = 'main'; render();
     const shown = await maybeRecap();
     if (!shown && !S.items.length) await offerCopy();
+    if (!shown) maybeCoach();
   } catch (e) { S.view = 'error'; S.err = fail(e); render(); }
 }
 async function goPeriod(step) {
@@ -1275,6 +1277,37 @@ function showRecap(p, opts = {}) {
 }
 window.__showRecap = (id) => showRecap(S.periods.find((x) => x.id === id));
 
+/* ---------- 앱 설명서 ---------- */
+function manualSheet(ci) {
+  const c = MANUAL[ci];
+  openSheet(`<h3>앱 설명서</h3>
+    <div class="mtabs" role="tablist">${MANUAL.map((m, k) => `<button type="button" role="tab" data-mcat="${k}" aria-selected="${k === ci}">${esc(m.cat)}</button>`).join('')}</div>
+    <div class="manual">${c.items.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>`, (r) => {
+    r.querySelectorAll('[data-mcat]').forEach((b) => { b.onclick = () => manualSheet(+b.dataset.mcat); });
+    const sel = r.querySelector('[aria-selected="true"]'); if (sel) sel.scrollIntoView({ inline: 'center', block: 'nearest' });
+  });
+}
+/** 처음 실행 안내: 화면을 어둡게 하고 설정 버튼만 밝게 */
+const COACH_KEY = 'payday-coach-seen';
+function maybeCoach() {
+  try { if (localStorage.getItem(COACH_KEY)) return; } catch (e) { return; }
+  setTimeout(() => {
+    const g = document.getElementById('gear');
+    if (!g || document.querySelector('.recap') || document.getElementById('sheet').classList.contains('open')) return;
+    const rc = g.getBoundingClientRect(), pad = 6;
+    const el = document.createElement('div'); el.className = 'coach'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', '처음 사용 안내');
+    el.innerHTML = `<button type="button" class="coach-hole" aria-label="설정 열기" style="left:${rc.left - pad}px;top:${rc.top - pad}px;width:${rc.width + pad * 2}px;height:${rc.height + pad * 2}px"></button>
+      <div class="coach-tip" style="top:${rc.bottom + 18}px"><b>처음 오셨나요?</b><p>오른쪽 위 ⚙ 설정에서 <b>앱 설명서</b>를 읽어 보세요. 예산안 쓰는 법부터 이월, 자산 관리까지 정리돼 있어요.</p>
+        <div class="coach-btns"><button type="button" class="coach-skip">다음에 볼게요</button><button type="button" class="coach-go">설명서 보기</button></div></div>`;
+    const done = () => { try { localStorage.setItem(COACH_KEY, '1'); } catch (e) { /* 저장 불가 */ } el.remove(); };
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('.coach-hole, .coach-go')) { done(); S.coachNext = true; settingsSheet(); }
+      else if (e.target.closest('.coach-skip')) done();
+    });
+    document.body.appendChild(el);
+  }, 400);
+}
+
 function settingsSheet() {
   const p = S.profile;
   openSheet(`<h3>설정</h3><p class="note" style="margin:0">${esc(S.session.user.email || '')}</p>
@@ -1284,7 +1317,8 @@ function settingsSheet() {
         <p class="note">바꾸면 다음 기간부터 적용돼요. 지금 기간은 그대로예요.</p></div>
       <div class="err" id="serr"></div>
       <button class="btn pri" type="submit">저장</button></form>
-    <button class="btn" id="oaset" type="button" style="margin-top:20px">시작 자산 입력·수정</button>
+    <button class="btn manualbtn" id="manual" type="button" style="margin-top:20px">📖 앱 설명서</button>
+    <button class="btn" id="oaset" type="button" style="margin-top:8px">시작 자산 입력·수정</button>
     <button class="btn" id="tagset" type="button" style="margin-top:8px">통장 태그 ${p.use_tags ? '(사용 중)' : '(꺼짐)'}</button>
     <button class="btn" id="txreset" type="button" style="margin-top:8px">이번 기간 기록 초기화</button>
     <button class="btn" id="out" type="button" style="margin-top:8px">로그아웃</button>
@@ -1292,6 +1326,8 @@ function settingsSheet() {
     $('#quit', r).onclick = () => { closeSheet(); setTimeout(quitSheet, 250); };
     $('#txreset', r).onclick = () => { closeSheet(); setTimeout(resetSheet, 250); };
     $('#oaset', r).onclick = () => { closeSheet(); setTimeout(assetsSheet, 250); };
+    $('#manual', r).onclick = () => { closeSheet(); setTimeout(() => manualSheet(0), 250); };
+    if (S.coachNext) { S.coachNext = false; const mb = $('#manual', r); mb.classList.add('pulse'); setTimeout(() => mb.scrollIntoView({ block: 'center' }), 50); }
     $('#tagset', r).onclick = () => { closeSheet(); setTimeout(tagSettingsSheet, 250); };
     $('#out', r).onclick = async () => { closeSheet(); await sb.auth.signOut(); };
     $('#sf', r).onsubmit = async (e) => {

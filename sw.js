@@ -1,6 +1,6 @@
 // PayDay 서비스 워커: 앱 화면 파일만 저장해 두고, 데이터(Supabase)는 항상 네트워크로 가져옵니다.
-const CACHE = 'payday-v25';
-const SHELL = ['/', '/index.html', '/css/app.css', '/js/app.js', '/js/config.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/apple-touch-icon.png'];
+const CACHE = 'payday-v26';
+const SHELL = ['/', '/index.html', '/css/app.css', '/js/app.js', '/js/config.js', '/js/manual.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));

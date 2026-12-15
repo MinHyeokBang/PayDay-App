@@ -219,3 +219,26 @@ button.tag{cursor:pointer;min-height:22px}.tag.empty{background:none;border:1px 
 .acct i{font-style:normal;color:var(--mute)}.acct em{font-style:normal;font-weight:600}.acct .none i{opacity:.7}
 .tgl{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:500}.tgl input{width:22px;height:22px;accent-color:var(--acc)}
 .it .nm .tag{display:block;width:fit-content;max-width:100%;overflow:hidden;text-overflow:ellipsis;margin:3px 0 0;vertical-align:0}
+/* 앱 설명서 */
+.mtabs{display:flex;gap:6px;overflow-x:auto;padding:10px 0 4px;margin:0 -2px;scrollbar-width:none}.mtabs::-webkit-scrollbar{display:none}
+.mtabs button{flex:none;border:1px solid var(--line);background:var(--card);border-radius:20px;padding:0 14px;min-height:38px;font-size:14px;white-space:nowrap}
+.mtabs button[aria-selected=true]{border-color:var(--acc);background:var(--accs);color:var(--acc);font-weight:600}
+.manual{margin-top:10px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card)}
+.manual details{border-top:1px solid var(--line)}.manual details:first-child{border-top:0}
+.manual summary{list-style:none;cursor:pointer;padding:14px 40px 14px 14px;font-weight:500;position:relative;min-height:48px}
+.manual summary::-webkit-details-marker{display:none}
+.manual summary::after{content:"+";position:absolute;right:16px;top:50%;transform:translateY(-50%);color:var(--mute);font-size:20px}
+.manual details[open] summary::after{content:"−"}.manual details[open] summary{color:var(--acc)}
+.manual p{margin:0;padding:0 14px 14px;font-size:14px;line-height:1.65;color:var(--ink)}
+.manualbtn.pulse{border-color:var(--acc);color:var(--acc);font-weight:600;animation:mpulse 1.2s ease 3}
+@keyframes mpulse{0%,100%{box-shadow:0 0 0 0 rgba(29,43,216,.35)}50%{box-shadow:0 0 0 8px rgba(29,43,216,0)}}
+/* 처음 실행 안내 */
+.coach{position:fixed;inset:0;z-index:45}
+.coach-hole{position:fixed;border:0;border-radius:14px;background:transparent;box-shadow:0 0 0 9999px rgba(5,6,15,.72),0 0 0 3px #fff;cursor:pointer;animation:cpulse 1.6s ease infinite}
+@keyframes cpulse{0%,100%{box-shadow:0 0 0 9999px rgba(5,6,15,.72),0 0 0 3px #fff}50%{box-shadow:0 0 0 9999px rgba(5,6,15,.72),0 0 0 7px rgba(255,255,255,.55)}}
+.coach-tip{position:fixed;right:16px;left:16px;max-width:360px;margin-left:auto;background:var(--bg);color:var(--ink);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.coach-tip::before{content:"";position:absolute;top:-8px;right:26px;width:16px;height:16px;background:var(--bg);transform:rotate(45deg)}
+.coach-tip b{font-size:16px}.coach-tip p{margin:6px 0 12px;font-size:14px;line-height:1.6;color:var(--ink)}.coach-tip p b{font-size:14px;color:var(--acc)}
+.coach-btns{display:flex;gap:8px}.coach-btns button{flex:1;min-height:44px;border-radius:12px;font-weight:600;font-size:14px}
+.coach-skip{border:1px solid var(--line);background:none}.coach-go{border:0;background:var(--acc);color:#fff}
+@media(prefers-reduced-motion:reduce){.coach-hole,.manualbtn.pulse{animation:none}}
