@@ -28,4 +28,5 @@
 - [x] 기간 정산 화면 (스토리형 5컷, 기간이 끝난 뒤 첫 실행 때 자동 표시)
 - [x] 저축·투자에서 꺼내기 (순저축 계산) — supabase/006_withdraw.sql 실행 필요
 - [x] 총자산에 넣을 자산 고르기 — supabase/007_hidden_assets.sql 실행 필요
+- [x] 예산안 통장 태그 (설정에서 켜기, 통장별 예산 합계) — supabase/008_account_tags.sql 실행 필요
 - [ ] 카카오 로그인

@@ -211,3 +211,11 @@ button.st.sb{width:100%;border:0;border-top:1px solid var(--line);background:non
 .recap .rc-link{border:0;background:none;color:#fff;opacity:.8;text-decoration:underline;font-size:15px;min-height:44px;margin-top:6px}
 .it .nm small.prev{color:var(--mute);opacity:.8;font-weight:400;white-space:normal;line-height:1.35;margin-top:2px}
 .it input::placeholder{color:var(--mute);opacity:.5}
+/* 통장 태그 */
+.tag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:6px;font-size:11px;font-weight:600;line-height:18px;vertical-align:2px;background:light-dark(#eef0f4,#23263a);color:light-dark(#4a5065,#b8bdd6);border:0}
+button.tag{cursor:pointer;min-height:22px}.tag.empty{background:none;border:1px dashed var(--line);color:var(--mute);font-weight:500}
+.acct{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-4px 0 12px;font-size:13px}
+.acct b{font-weight:600;margin-right:2px}.acct span{display:inline-flex;gap:6px;align-items:center;background:var(--soft);border-radius:8px;padding:4px 10px}
+.acct i{font-style:normal;color:var(--mute)}.acct em{font-style:normal;font-weight:600}.acct .none i{opacity:.7}
+.tgl{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:500}.tgl input{width:22px;height:22px;accent-color:var(--acc)}
+.it .nm .tag{display:block;width:fit-content;max-width:100%;overflow:hidden;text-overflow:ellipsis;margin:3px 0 0;vertical-align:0}

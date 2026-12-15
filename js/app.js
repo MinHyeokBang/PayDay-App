@@ -231,7 +231,7 @@ async function offerCopy() {
     $('#cnew', r).onclick = closeSheet;
     $('#cpy', r).onclick = async () => {
       $('#cpy', r).disabled = true;
-      const rows = pItems.map((x) => ({ period_id: S.period.id, kind: x.kind, name: x.name, is_custom: x.is_custom, amount: x.amount, sort: x.sort }));
+      const rows = pItems.map((x) => ({ period_id: S.period.id, kind: x.kind, name: x.name, is_custom: x.is_custom, amount: x.amount, sort: x.sort, ...(x.account !== undefined ? { account: x.account } : {}) }));
       const { error } = await sb.from('budget_items').insert(rows);
       if (error) { $('#cerr', r).textContent = fail(error); $('#cpy', r).disabled = false; return; }
       await loadItems(); closeSheet(); render(); toast('지난 예산안을 가져왔어요');
@@ -313,6 +313,60 @@ function vSoon() {
 }
 
 function sumKind(k) { return S.items.filter((x) => x.kind === k).reduce((a, x) => a + Number(x.amount) + Number(x.carry_in || 0), 0); }
+/* ---------- 통장 태그 ---------- */
+const tagsOn = () => !!(S.profile && S.profile.use_tags);
+const accounts = () => (S.profile && S.profile.accounts) || [];
+/** 통장별로 잡힌 지출·저축 예산 합계 (월급날 통장마다 옮길 돈) */
+function vAccountTotals() {
+  if (!tagsOn()) return '';
+  const out = S.items.filter((x) => x.kind !== 'income'), by = {};
+  for (const x of out) { const k = x.account || ''; by[k] = (by[k] || 0) + budgetOf(x); }
+  const keys = [...accounts().filter((a) => by[a]), ...Object.keys(by).filter((k) => k && !accounts().includes(k)), ...(by[''] ? [''] : [])];
+  if (!keys.length) return '';
+  return `<div class="acct"><b>통장별 예산</b>${keys.map((k) => `<span class="${k ? '' : 'none'}"><i>${k ? esc(k) : '태그 없음'}</i><em class="num">${won(by[k])}</em></span>`).join('')}</div>`;
+}
+function tagPick(id) {
+  const x = itemOf(id); if (!x || budgetLocked()) return;
+  const list = accounts();
+  if (!list.length) { toast('설정 → 통장 태그에서 통장 이름을 먼저 적어 주세요'); return; }
+  openSheet(`<h3>${esc(x.name)} · 어느 통장?</h3><p class="note" style="margin:0 0 10px">이 예산이 나갈 통장을 골라요. 기록이나 잔액 계산에는 영향이 없는 표시용 태그예요.</p>
+    <div class="chips pick">${list.map((a) => `<button type="button" data-acc="${esc(a)}" aria-pressed="${x.account === a}">${esc(a)}</button>`).join('')}<button type="button" data-acc="" aria-pressed="${!x.account}">태그 없음</button></div>
+    <div class="err" id="tgerr" role="alert"></div>`, (r) => {
+    r.querySelectorAll('[data-acc]').forEach((b) => { b.onclick = async () => {
+      const v = b.dataset.acc || null;
+      const { error } = await sb.from('budget_items').update({ account: v }).eq('id', id);
+      if (error) { $('#tgerr', r).textContent = /account|column|schema cache/i.test(error.message || '') ? '통장 태그용 SQL(008_account_tags.sql)을 Supabase에서 먼저 실행해 주세요' : fail(error); return; }
+      x.account = v; closeSheet(); render();
+    }; });
+  });
+}
+function tagSettingsSheet() {
+  const p = S.profile, list = accounts();
+  const row = (v) => `<div class="ar" style="grid-template-columns:minmax(0,1fr) 40px"><input class="f" data-accname maxlength="20" placeholder="예: 신한 생활비" value="${esc(v)}" aria-label="통장 이름"><button type="button" class="del" data-accdel aria-label="이 통장 지우기">×</button></div>`;
+  openSheet(`<h3>통장 태그</h3><p class="note" style="margin:0 0 10px">통장 쪼개기를 한다면 예산안 항목에 "어느 통장에서 나가는지" 작은 태그를 붙일 수 있어요. 표시용이라 잔액 계산은 그대로예요.</p>
+    <label class="tgl"><input type="checkbox" id="tgon" ${p.use_tags ? 'checked' : ''}> 예산안에 통장 태그 쓰기</label>
+    <div id="tgbox" ${p.use_tags ? '' : 'hidden'}><h2>내 통장 <em>최대 10개</em></h2><div class="list" id="acclist">${(list.length ? list : ['']).map(row).join('')}</div>
+      <button class="btn" type="button" id="accadd" style="margin-top:8px">+ 통장 추가</button></div>
+    <div class="err" id="tserr" role="alert"></div>
+    <button class="btn pri" type="button" id="tssave" style="margin-top:12px">저장</button>`, (r) => {
+    $('#tgon', r).onchange = (e) => { $('#tgbox', r).hidden = !e.target.checked; };
+    const bindDel = () => r.querySelectorAll('[data-accdel]').forEach((b) => { b.onclick = () => { b.closest('.ar').remove(); }; });
+    bindDel();
+    $('#accadd', r).onclick = () => {
+      if (r.querySelectorAll('[data-accname]').length >= 10) { toast('통장은 최대 10개까지예요'); return; }
+      $('#acclist', r).insertAdjacentHTML('beforeend', row('')); bindDel(); [...r.querySelectorAll('[data-accname]')].pop().focus();
+    };
+    $('#tssave', r).onclick = async () => {
+      const names = [...new Set([...r.querySelectorAll('[data-accname]')].map((i) => i.value.trim()).filter(Boolean))].slice(0, 10);
+      const use = $('#tgon', r).checked;
+      if (use && !names.length) { $('#tserr', r).textContent = '통장 이름을 하나 이상 적어 주세요'; return; }
+      const { data, error } = await sb.from('profiles').update({ use_tags: use, accounts: names }).eq('user_id', S.session.user.id).select().single();
+      if (error) { $('#tserr', r).textContent = /use_tags|accounts|column|schema cache/i.test(error.message || '') ? '통장 태그용 SQL(008_account_tags.sql)을 Supabase에서 먼저 실행해 주세요' : fail(error); return; }
+      S.profile = data; closeSheet(); render(); toast(use ? '예산안 항목에서 "+ 통장"을 눌러 태그를 붙여 보세요' : '통장 태그를 껐어요');
+    };
+  });
+}
+
 function vSummary() {
   const inc = sumKind('income'), fx = sumKind('fixed'), va = sumKind('variable'), sv = sumKind('saving');
   const out = fx + va + sv, left = inc - out;
@@ -334,7 +388,8 @@ function vSummary() {
       <div class="kv"><span><i style="background:var(--c-saving)"></i>저축/투자</span><span class="num">${won(sv)}</span></div>
       <div class="kv big"><span>남는 돈</span><span class="num ${left < 0 ? 'neg' : ''}">${left < 0 ? '−' : ''}${won(Math.abs(left))}</span></div>
     </div></section>
-    ${budgetLocked() ? '' : `<p id="savest" class="savest ${S.save || ''}" role="status">${saveText()}</p>`}`;
+    ${budgetLocked() ? '' : `<p id="savest" class="savest ${S.save || ''}" role="status">${saveText()}</p>`}
+    ${vAccountTotals()}`;
 }
 const budgetLocked = () => !!S.period && isEnded(S.period);
 function vBudget() {
@@ -353,7 +408,7 @@ function vBudget() {
     ${lock ? '<p class="lockmsg">🔒 끝난 기간의 예산안은 바꿀 수 없어요. 그때 세운 예산 기준으로 초과·여유가 기록돼요. 수입·지출 기록은 계속 고칠 수 있어요.</p>' : ''}
     <h2>${kind === 'income' ? '이번 기간 예상 수입' : `내 ${K.label} 예산`}<em>${won(sumKind(kind))}원</em></h2>
     <div class="list">${mine.length ? mine.map((x) => `<div class="it">
-        <span class="nm">${esc(x.name)}${Number(x.carry_in) > 0 ? `<small>${won(x.amount)} + 이월 ${won(x.carry_in)}</small>` : ''}${(() => { const pv = !lock && prevOf(x); return pv ? `<small class="prev">지난 ${x.kind === 'income' ? '예상' : '예산'} ${won(pv.b)}<br>${''}${x.kind === 'income' ? '받음' : x.kind === 'saving' ? '넣음' : '씀'} ${won(pv.u)}</small>` : ''; })()}</span>
+        <span class="nm">${esc(x.name)}${tagsOn() && (x.account || !lock) ? (lock ? `<span class="tag">${esc(x.account)}</span>` : `<button type="button" class="tag${x.account ? '' : ' empty'}" data-tag="${esc(x.id)}" aria-label="${esc(x.name)} 통장 태그">${x.account ? esc(x.account) : '+ 통장'}</button>`) : ''}${Number(x.carry_in) > 0 ? `<small>${won(x.amount)} + 이월 ${won(x.carry_in)}</small>` : ''}${(() => { const pv = !lock && prevOf(x); return pv ? `<small class="prev">지난 ${x.kind === 'income' ? '예상' : '예산'} ${won(pv.b)}<br>${''}${x.kind === 'income' ? '받음' : x.kind === 'saving' ? '넣음' : '씀'} ${won(pv.u)}</small>` : ''; })()}</span>
         ${lock ? `<span class="num lockv">${won(x.amount)}</span><span></span>` : `<input class="f num" inputmode="numeric" data-money data-amt="${esc(x.id)}" value="${x.amount ? won(x.amount) : ''}" placeholder="${(() => { const pv = prevOf(x); return pv ? won(pv.b) : '0'; })()}" aria-label="${esc(x.name)} 금액">
         <button class="del" type="button" data-del="${esc(x.id)}" aria-label="${esc(x.name)} 삭제">×</button>`}</div>`).join('')
       : `<div class="empty">${lock ? '이 기간에는 예산안이 없었어요.' : '아래에서 항목을 눌러 추가하세요.'}</div>`}</div>
@@ -1052,7 +1107,7 @@ async function nextPeriodOf(p) {
   let nItems = S.all.items.filter((x) => x.period_id === np.id);
   if (!nItems.length) {
     const src = S.all.items.filter((x) => x.period_id === p.id);
-    const { data, error } = await sb.from('budget_items').insert(src.map((x) => ({ period_id: np.id, kind: x.kind, name: x.name, is_custom: x.is_custom, amount: x.amount, sort: x.sort }))).select();
+    const { data, error } = await sb.from('budget_items').insert(src.map((x) => ({ period_id: np.id, kind: x.kind, name: x.name, is_custom: x.is_custom, amount: x.amount, sort: x.sort, ...(x.account !== undefined ? { account: x.account } : {}) }))).select();
     if (error) throw error;
     S.all.items.push(...data); nItems = data;
   }
@@ -1230,12 +1285,14 @@ function settingsSheet() {
       <div class="err" id="serr"></div>
       <button class="btn pri" type="submit">저장</button></form>
     <button class="btn" id="oaset" type="button" style="margin-top:20px">시작 자산 입력·수정</button>
+    <button class="btn" id="tagset" type="button" style="margin-top:8px">통장 태그 ${p.use_tags ? '(사용 중)' : '(꺼짐)'}</button>
     <button class="btn" id="txreset" type="button" style="margin-top:8px">이번 기간 기록 초기화</button>
     <button class="btn" id="out" type="button" style="margin-top:8px">로그아웃</button>
     <button class="btn" id="quit" type="button" style="margin-top:28px;border:0;background:none;color:var(--bad);font-size:14px">회원 탈퇴</button>`, (r) => {
     $('#quit', r).onclick = () => { closeSheet(); setTimeout(quitSheet, 250); };
     $('#txreset', r).onclick = () => { closeSheet(); setTimeout(resetSheet, 250); };
     $('#oaset', r).onclick = () => { closeSheet(); setTimeout(assetsSheet, 250); };
+    $('#tagset', r).onclick = () => { closeSheet(); setTimeout(tagSettingsSheet, 250); };
     $('#out', r).onclick = async () => { closeSheet(); await sb.auth.signOut(); };
     $('#sf', r).onsubmit = async (e) => {
       e.preventDefault();
@@ -1325,6 +1382,7 @@ $('#app').addEventListener('click', (e) => {
   else if (b.dataset.add) addItem(S.btab === 'income' ? 'income' : S.ksub, b.dataset.add, false);
   else if (b.id === 'addc') customSheet(S.btab === 'income' ? 'income' : S.ksub);
   else if (b.dataset.del) delItem(b.dataset.del);
+  else if (b.dataset.tag) tagPick(b.dataset.tag);
   else if (b.id === 'gear') settingsSheet();
   else if (b.id === 'oaedit') assetsSheet();
   else if (b.id === 'hidpick') hiddenSheet();
