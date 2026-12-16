@@ -1354,6 +1354,57 @@ function lookSheet() {
   });
 }
 
+/* ---------- 월급·연봉 실수령액 계산기 (2026년 기준 추정) ---------- */
+const PAYRATE = { np: 0.0475, npMax: 6590000, npMin: 400000, hi: 0.03595, ltc: 0.1314, ei: 0.009 };
+function netPay(monthlyTaxable, family) {
+  const m = Math.max(0, monthlyTaxable), fl10 = (v) => Math.floor(v / 10) * 10;
+  const npBase = Math.min(Math.max(Math.floor(m / 1000) * 1000, PAYRATE.npMin), PAYRATE.npMax);
+  const np = m ? fl10(npBase * PAYRATE.np) : 0, hi = fl10(m * PAYRATE.hi), ltc = fl10(hi * PAYRATE.ltc), ei = fl10(m * PAYRATE.ei);
+  // 근로소득세: 간이세액표와 같은 방식(근로소득공제·기본공제·연금보험료공제·특별소득공제 추정·근로소득세액공제)으로 연간 계산 후 12로 나눔
+  const G = m * 12;
+  const wd = G <= 5e6 ? G * 0.7 : G <= 15e6 ? 3.5e6 + (G - 5e6) * 0.4 : G <= 45e6 ? 7.5e6 + (G - 15e6) * 0.15 : G <= 1e8 ? 12e6 + (G - 45e6) * 0.05 : Math.min(14.75e6 + (G - 1e8) * 0.02, 2e7);
+  const base0 = family >= 3 ? 5e6 : family === 2 ? 3.6e6 : 3.1e6;
+  const sp = G <= 3e7 ? base0 + G * 0.04 : G <= 4.5e7 ? base0 + G * 0.04 - (G - 3e7) * 0.05 : G <= 7e7 ? base0 + G * 0.015 : G <= 1.2e8 ? base0 + G * 0.005 : 0;
+  const tb = Math.max(0, G - wd - 1.5e6 * Math.max(1, family) - np * 12 - sp);
+  const BR = [[14e6, 0.06, 0], [5e7, 0.15, 1.26e6], [8.8e7, 0.24, 5.76e6], [1.5e8, 0.35, 15.44e6], [3e8, 0.38, 19.94e6], [5e8, 0.4, 25.94e6], [1e9, 0.42, 35.94e6], [Infinity, 0.45, 65.94e6]];
+  const [, rate, dd] = BR.find(([lim]) => tb <= lim); const calc = Math.max(0, tb * rate - dd);
+  const lim = G <= 3.3e7 ? 74e4 : G <= 7e7 ? Math.max(74e4 - (G - 3.3e7) * 0.008, 66e4) : G <= 1.2e8 ? Math.max(66e4 - (G - 7e7) * 0.5, 50e4) : Math.max(50e4 - (G - 1.2e8) * 0.5, 20e4);
+  const credit = Math.min(calc <= 1.3e6 ? calc * 0.55 : 71.5e4 + (calc - 1.3e6) * 0.3, lim);
+  const it = fl10(Math.max(0, calc - credit) / 12), lt = fl10(it * 0.1);
+  return { np, hi, ltc, ei, it, lt, sum: np + hi + ltc + ei + it + lt };
+}
+function payCalcSheet() {
+  const P = { mode: 'year', amt: '', sev: false, nt: '200,000', fam: 1 };
+  const draw = () => {
+    const amt = parseAmt(P.amt) || 0, nt = parseAmt(P.nt) || 0;
+    const monthly = P.mode === 'year' ? Math.floor(amt / (P.sev ? 13 : 12)) : amt;
+    const taxable = Math.max(0, monthly - nt), r = netPay(taxable, P.fam), net = monthly - r.sum;
+    const res = amt ? `<div class="pc-hero"><span>월 예상 실수령액</span><b class="num">${won(net)}원</b><small>연 약 ${won(net * 12)}원 · 공제 합계 월 ${won(r.sum)}원 (${monthly ? Math.round(r.sum / monthly * 1000) / 10 : 0}%)</small></div>
+      <div class="list pc-list">${[['세전 월급', monthly], ['국민연금 (4.75%)', -r.np], ['건강보험 (3.595%)', -r.hi], ['장기요양 (건보료의 13.14%)', -r.ltc], ['고용보험 (0.9%)', -r.ei], ['근로소득세', -r.it], ['지방소득세 (소득세의 10%)', -r.lt]].map(([k, v]) => `<div class="kv"><span>${k}</span><span class="num">${v < 0 ? '−' : ''}${won(Math.abs(v))}</span></div>`).join('')}</div>
+      ${budgetLocked() ? '' : `<button class="btn" type="button" id="pcuse" style="margin-top:12px">이번 예산안 '급여'에 ${won(net)}원 넣기</button>`}` : '<p class="note">금액을 넣으면 바로 계산돼요.</p>';
+    $('#pcres').innerHTML = res;
+    const u = $('#pcuse'); if (u) u.onclick = async () => {
+      let x = S.items.find((y) => y.kind === 'income' && y.name === '급여');
+      if (!x) { await addItem('income', '급여', false); x = S.items.find((y) => y.kind === 'income' && y.name === '급여'); }
+      if (!x) return; await setAmount(x.id, net, true); closeSheet(); S.tab = 'budget'; S.btab = 'income'; render(); toast(`예상 수입 '급여'를 ${won(net)}원으로 넣었어요`);
+    };
+  };
+  openSheet(`<h3>실수령액 계산기</h3><p class="note" style="margin:0">2026년 4대보험 요율과 근로소득 간이세액 방식으로 계산한 추정치예요. 회사 급여명세서와 몇 천 원 정도 다를 수 있어요.</p>
+    <div class="seg" style="margin-top:14px">${[['year', '연봉'], ['month', '월급']].map(([k, n]) => `<button type="button" data-pcm="${k}" aria-pressed="${P.mode === k}">${n}</button>`).join('')}</div>
+    <div class="fl"><label for="pcamt" id="pcl">세전 연봉 (원)</label><input class="f num" id="pcamt" inputmode="numeric" data-money placeholder="예: 36,000,000"></div>
+    <label class="chk" id="pcsevw"><input type="checkbox" id="pcsev"> 연봉에 퇴직금 포함 (13으로 나눠요)</label>
+    <div class="fl"><label for="pcnt">월 비과세액 (식대 등)</label><input class="f num" id="pcnt" inputmode="numeric" data-money value="200,000"></div>
+    <div class="fl"><label>부양가족 수 (본인 포함)</label><div class="seg">${[1, 2, 3, 4].map((n) => `<button type="button" data-pcf="${n}" aria-pressed="${P.fam === n}">${n === 4 ? '4명+' : n + '명'}</button>`).join('')}</div></div>
+    <div id="pcres" aria-live="polite"></div>`, (r) => {
+    const amt = $('#pcamt', r), nt = $('#pcnt', r);
+    amt.oninput = () => { P.amt = amt.value; draw(); }; nt.oninput = () => { P.nt = nt.value; draw(); };
+    $('#pcsev', r).onchange = (e) => { P.sev = e.target.checked; draw(); };
+    r.querySelectorAll('[data-pcm]').forEach((b) => { b.onclick = () => { P.mode = b.dataset.pcm; r.querySelectorAll('[data-pcm]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); $('#pcl', r).textContent = P.mode === 'year' ? '세전 연봉 (원)' : '세전 월급 (원)'; amt.placeholder = P.mode === 'year' ? '예: 36,000,000' : '예: 3,000,000'; $('#pcsevw', r).hidden = P.mode !== 'year'; draw(); }; });
+    r.querySelectorAll('[data-pcf]').forEach((b) => { b.onclick = () => { P.fam = +b.dataset.pcf; r.querySelectorAll('[data-pcf]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); draw(); }; });
+    draw(); setTimeout(() => amt.focus(), 300);
+  });
+}
+
 /* ---------- 앱 설명서 ---------- */
 function manualSheet(ci) {
   const c = MANUAL[ci];
@@ -1395,6 +1446,7 @@ function settingsSheet() {
       <div class="err" id="serr"></div>
       <button class="btn pri" type="submit">저장</button></form>
     <button class="btn manualbtn" id="manual" type="button" style="margin-top:20px">📖 앱 설명서</button>
+    <button class="btn" id="paycalc" type="button" style="margin-top:8px">🧮 월급·연봉 실수령액 계산기</button>
     <button class="btn" id="lookset" type="button" style="margin-top:8px">🎨 화면 설정 (색상·모드·글씨체)</button>
     <button class="btn" id="oaset" type="button" style="margin-top:8px">시작 자산 입력·수정</button>
     <button class="btn" id="tagset" type="button" style="margin-top:8px">통장 태그 ${p.use_tags ? '(사용 중)' : '(꺼짐)'}</button>
@@ -1406,6 +1458,7 @@ function settingsSheet() {
     $('#oaset', r).onclick = () => { closeSheet(); setTimeout(assetsSheet, 250); };
     $('#manual', r).onclick = () => { closeSheet(); setTimeout(() => manualSheet(0), 250); };
     $('#lookset', r).onclick = () => { closeSheet(); setTimeout(lookSheet, 250); };
+    $('#paycalc', r).onclick = () => { closeSheet(); setTimeout(payCalcSheet, 250); };
     if (S.coachNext) { S.coachNext = false; const mb = $('#manual', r); mb.classList.add('pulse'); setTimeout(() => mb.scrollIntoView({ block: 'center' }), 50); }
     $('#tagset', r).onclick = () => { closeSheet(); setTimeout(tagSettingsSheet, 250); };
     $('#out', r).onclick = async () => { closeSheet(); await sb.auth.signOut(); };

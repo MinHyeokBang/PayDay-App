@@ -281,3 +281,7 @@ nav.tabs{border-top-color:color-mix(in srgb,var(--ink) 7%,transparent)}
 .pal button[aria-pressed=true]{box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--c)}
 .mailbox{margin:18px 0 4px;padding:14px 16px;border-radius:16px;background:var(--accs);font-size:14px;line-height:1.6;text-align:left}
 .mailbox>b{display:block;font-size:15px;margin-bottom:4px}.mailbox p{margin:4px 0 0}.mailbox p b{color:var(--acc)}
+.pc-hero{margin-top:18px;padding:18px 16px;border-radius:18px;background:var(--accs);display:grid;gap:2px}
+.pc-hero span{font-size:13px;color:var(--mute)}.pc-hero b{font-size:30px;font-weight:800;color:var(--acc);letter-spacing:-.03em}.pc-hero small{font-size:12px;color:var(--mute)}
+.pc-list{margin-top:10px;padding:6px 14px}.pc-list .kv{padding:8px 0;font-size:14px}.pc-list .kv:first-child{font-weight:600}
+.chk{display:flex;align-items:center;gap:8px;margin:10px 0 0;font-size:14px;color:var(--mute)}.chk input{width:18px;height:18px;accent-color:var(--acc)}
