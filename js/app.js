@@ -94,7 +94,7 @@ const fail = (e, fallback = '문제가 생겼어요. 잠시 후 다시 해 주�
 function authMsg(e) {
   const m = (e && e.message) || '';
   if (/Invalid login credentials/i.test(m)) return '이메일 또는 비밀번호가 맞지 않아요';
-  if (/Email not confirmed/i.test(m)) return '메일함에서 인증 링크를 먼저 눌러 주세요';
+  if (/Email not confirmed/i.test(m)) return '메일함에서 인증 링크를 먼저 눌러 주세요. 메일이 안 보이면 스팸함도 확인해 주세요';
   if (/already registered|already exists/i.test(m)) return '이미 가입된 이메일이에요. 로그인해 주세요';
   if (/Password should be/i.test(m)) return '비밀번호는 6자 이상으로 해 주세요';
   if (/rate limit|too many/i.test(m)) return '요청이 너무 많아요. 잠시 후 다시 해 주세요';
@@ -111,13 +111,14 @@ function vAuth() {
       <button type="button" data-auth="login" aria-pressed="${!signup}">로그인</button>
       <button type="button" data-auth="signup" aria-pressed="${signup}">회원가입</button>
     </div>
+    ${!signup && S.mailSent ? `<div class="mailbox" role="status"><b>📬 ${S.mailSent.kind === 'reset' ? '비밀번호 재설정' : '인증'} 메일을 보냈어요</b><p>${esc(S.mailSent.email)} 메일함에서 링크를 눌러 주세요.${S.mailSent.kind === 'reset' ? '' : ' 그다음 여기서 로그인하면 돼요.'}</p><p><b>메일이 안 보이면 스팸함(정크메일함)</b>도 확인해 주세요. 보내는 주소가 낯설게 보일 수 있어요.</p></div>` : ''}
     <form id="authf" novalidate>
-      <div class="fl"><label for="em">이메일</label><input class="f" id="em" type="email" autocomplete="email" inputmode="email" required></div>
+      <div class="fl"><label for="em">이메일</label><input class="f" id="em" type="email" autocomplete="email" inputmode="email" required value="${S.mailSent ? esc(S.mailSent.email) : ''}"></div>
       <div class="fl"><label for="pw">비밀번호${signup ? ' (6자 이상)' : ''}</label><input class="f" id="pw" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required minlength="6"></div>
       <div class="err" id="aerr" role="alert"></div>
       <button class="btn pri" id="ago" type="submit">${signup ? '가입하기' : '로그인'}</button>
     </form>
-    ${signup ? '<p class="note">가입하면 인증 메일이 와요. 메일의 링크를 누른 뒤 로그인하세요.</p>' : '<button class="btn" type="button" id="reset" style="margin-top:10px;border:0;background:none;color:var(--mute);font-size:14px">비밀번호를 잊었어요</button>'}
+    ${signup ? '<p class="note">가입하면 인증 메일이 와요. 메일의 링크를 누른 뒤 로그인하세요. 메일이 안 보이면 스팸함도 확인해 주세요.</p>' : '<button class="btn" type="button" id="reset" style="margin-top:10px;border:0;background:none;color:var(--mute);font-size:14px">비밀번호를 잊었어요</button>'}
     <p class="note" style="margin-top:28px">카카오 로그인은 다음 단계에서 추가돼요.</p>
   </main>`;
 }
@@ -132,7 +133,7 @@ async function doAuth(e) {
     if (S.authMode === 'signup') {
       const { data, error } = await sb.auth.signUp({ email, password: pw, options: { emailRedirectTo: location.origin } });
       if (error) throw error;
-      if (!data.session) { S.authMode = 'login'; render(); toast('인증 메일을 보냈어요. 메일의 링크를 누른 뒤 로그인하세요.'); return; }
+      if (!data.session) { S.authMode = 'login'; S.mailSent = { kind: 'signup', email }; render(); return; }
     } else {
       const { error } = await sb.auth.signInWithPassword({ email, password: pw });
       if (error) throw error;
@@ -145,7 +146,7 @@ async function doReset() {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { err.textContent = '위에 이메일을 먼저 적어 주세요'; return; }
   const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin });
   if (error) { err.textContent = authMsg(error); return; }
-  toast('비밀번호 재설정 메일을 보냈어요');
+  S.mailSent = { kind: 'reset', email }; render();
 }
 
 /* ---------- 첫 설정 ---------- */
@@ -1522,7 +1523,7 @@ async function start() {
 }
 sb.auth.onAuthStateChange((ev, session) => {
   const uid = session ? session.user.id : null;
-  S.session = session;
+  S.session = session; if (session) S.mailSent = null;
   if (uid === lastUid) return;
   lastUid = uid;
   if (!session) { Object.assign(S, { opening: null, openingMissing: false, all: null, profile: null, period: null, periods: [], cur: null, items: [], tx: [], day: null, view: 'auth', tab: 'budget' }); render(); return; }
