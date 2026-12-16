@@ -1278,6 +1278,33 @@ function showRecap(p, opts = {}) {
 }
 window.__showRecap = (id) => showRecap(S.periods.find((x) => x.id === id));
 
+/* ---------- 화면 설정: 색상 · 모드 · 글씨체 (기기별 저장) ---------- */
+const THEMES = [['green', '새싹', '#1f9d55'], ['blue', '바다', '#2f6fe4'], ['purple', '라벤더', '#7a4fe0'], ['pink', '벚꽃', '#e0487f'], ['orange', '귤', '#e8731c'], ['mono', '모노', '#26272b']];
+function getLook() { const d = document.documentElement.dataset; return { theme: d.theme || 'green', mode: d.mode || 'system', font: d.font || 'square' }; }
+function setLook(k, v) {
+  const L = { ...getLook(), [k]: v }; Object.assign(document.documentElement.dataset, L);
+  try { localStorage.setItem('payday-look', JSON.stringify(L)); } catch (e) { /* 저장 불가 */ }
+  syncThemeColor();
+}
+function syncThemeColor() {
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = getComputedStyle(document.body).backgroundColor;
+}
+function lookSheet() {
+  const L = getLook(), pr = (on) => `aria-pressed="${on}"`;
+  openSheet(`<h3>화면 설정</h3><p class="note" style="margin:0">이 기기에만 적용돼요. 누르면 바로 바뀌어요.</p><div class="look">
+    <h4>색상</h4><div class="sw">${THEMES.map(([k, n, c]) => `<button type="button" data-look="theme" data-v="${k}" style="--c:${c}" ${pr(L.theme === k)}><i></i>${n}</button>`).join('')}</div>
+    <h4>화면 모드</h4><div class="seg">${[['system', '기기 설정'], ['light', '밝게'], ['dark', '어둡게']].map(([k, n]) => `<button type="button" data-look="mode" data-v="${k}" ${pr(L.mode === k)}>${n}</button>`).join('')}</div>
+    <h4>글씨체</h4><div class="fontpick">${[['square', '네모', '프리텐다드'], ['round', '둥근', '나눔스퀘어라운드']].map(([k, n, f]) => `<button type="button" data-look="font" data-v="${k}" data-font="${k}" ${pr(L.font === k)}><b>${n} 가계부 123</b><small>${f}</small></button>`).join('')}</div>
+    </div><button class="btn pri" type="button" id="lookok" style="margin-top:22px">완료</button>`, (r) => {
+    r.querySelectorAll('[data-look]').forEach((b) => { b.onclick = () => {
+      setLook(b.dataset.look, b.dataset.v);
+      r.querySelectorAll(`[data-look="${b.dataset.look}"]`).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      render();
+    }; });
+    $('#lookok', r).onclick = closeSheet;
+  });
+}
+
 /* ---------- 앱 설명서 ---------- */
 function manualSheet(ci) {
   const c = MANUAL[ci];
@@ -1319,6 +1346,7 @@ function settingsSheet() {
       <div class="err" id="serr"></div>
       <button class="btn pri" type="submit">저장</button></form>
     <button class="btn manualbtn" id="manual" type="button" style="margin-top:20px">📖 앱 설명서</button>
+    <button class="btn" id="lookset" type="button" style="margin-top:8px">🎨 화면 설정 (색상·모드·글씨체)</button>
     <button class="btn" id="oaset" type="button" style="margin-top:8px">시작 자산 입력·수정</button>
     <button class="btn" id="tagset" type="button" style="margin-top:8px">통장 태그 ${p.use_tags ? '(사용 중)' : '(꺼짐)'}</button>
     <button class="btn" id="txreset" type="button" style="margin-top:8px">이번 기간 기록 초기화</button>
@@ -1328,6 +1356,7 @@ function settingsSheet() {
     $('#txreset', r).onclick = () => { closeSheet(); setTimeout(resetSheet, 250); };
     $('#oaset', r).onclick = () => { closeSheet(); setTimeout(assetsSheet, 250); };
     $('#manual', r).onclick = () => { closeSheet(); setTimeout(() => manualSheet(0), 250); };
+    $('#lookset', r).onclick = () => { closeSheet(); setTimeout(lookSheet, 250); };
     if (S.coachNext) { S.coachNext = false; const mb = $('#manual', r); mb.classList.add('pulse'); setTimeout(() => mb.scrollIntoView({ block: 'center' }), 50); }
     $('#tagset', r).onclick = () => { closeSheet(); setTimeout(tagSettingsSheet, 250); };
     $('#out', r).onclick = async () => { closeSheet(); await sb.auth.signOut(); };
@@ -1454,3 +1483,6 @@ start();
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
+
+syncThemeColor();
+try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeColor); } catch (e) { /* 구형 브라우저 */ }
