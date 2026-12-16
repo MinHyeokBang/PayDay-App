@@ -30,11 +30,12 @@ function itemColor(x) {
 function setItemColor(x, c) {
   const k = x.kind + '|' + x.name; if (c) ICOL[k] = c; else delete ICOL[k];
   try { localStorage.setItem('payday-colors', JSON.stringify(ICOL)); } catch (e) { /* 저장 불가 */ }
+  saveUi();
 }
 function colorSheet(id) {
   const x = itemOf(id); if (!x) return;
   const cur = ICOL[x.kind + '|' + x.name] || '';
-  openSheet(`<h3>${esc(x.name)} 색상</h3><p class="note" style="margin:0">원형 그래프와 예산안 목록에 이 색으로 보여요. 이 기기에만 저장돼요.</p>
+  openSheet(`<h3>${esc(x.name)} 색상</h3><p class="note" style="margin:0">원형 그래프와 예산안 목록에 이 색으로 보여요. 내 계정에 저장돼요.</p>
     <div class="pal">${PALETTE.map((c) => `<button type="button" data-pc="${c}" style="--c:${c}" aria-pressed="${cur === c}" aria-label="${c}"></button>`).join('')}</div>
     <button class="btn" type="button" id="pcdef" style="margin-top:16px"${cur ? '' : ' disabled'}>기본 색으로 되돌리기</button>`, (r) => {
     r.querySelectorAll('[data-pc]').forEach((b) => { b.onclick = () => { setItemColor(x, b.dataset.pc); closeSheet(); render(); }; });
@@ -1307,14 +1308,38 @@ function getLook() { const d = document.documentElement.dataset; return { theme:
 function setLook(k, v) {
   const L = { ...getLook(), [k]: v }; Object.assign(document.documentElement.dataset, L);
   try { localStorage.setItem('payday-look', JSON.stringify(L)); } catch (e) { /* 저장 불가 */ }
-  syncThemeColor();
+  syncThemeColor(); saveUi();
+}
+/** 화면 설정·항목 색을 계정(profiles.ui)에 저장해 모든 기기에서 같게 */
+let uiTimer = null, uiWarned = false;
+function saveUi() {
+  if (!S.session || !S.profile) return;
+  clearTimeout(uiTimer);
+  uiTimer = setTimeout(async () => {
+    const ui = { ...getLook(), colors: ICOL };
+    const { data, error } = await sb.from('profiles').update({ ui }).eq('user_id', S.session.user.id).select().single();
+    if (error) { if (!uiWarned && /ui|column|schema cache/i.test(error.message || '')) { uiWarned = true; toast('설정을 계정에 저장하려면 SQL(009_ui_prefs.sql)을 먼저 실행해 주세요'); } return; }
+    S.profile = data;
+  }, 500);
+}
+function applyUi(p) {
+  const ui = p && p.ui;
+  if (ui && (ui.theme || ui.mode || ui.font || ui.colors)) {
+    const L = { theme: ui.theme || 'green', mode: ui.mode || 'system', font: ui.font || 'square' };
+    Object.assign(document.documentElement.dataset, L); ICOL = { ...(ui.colors || {}) };
+    try { localStorage.setItem('payday-look', JSON.stringify(L)); localStorage.setItem('payday-colors', JSON.stringify(ICOL)); } catch (e) { /* 저장 불가 */ }
+    syncThemeColor();
+  } else if (p && 'ui' in p) {
+    const L = getLook();
+    if (L.theme !== 'green' || L.mode !== 'system' || L.font !== 'square' || Object.keys(ICOL).length) saveUi();
+  }
 }
 function syncThemeColor() {
   const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = getComputedStyle(document.body).backgroundColor;
 }
 function lookSheet() {
   const L = getLook(), pr = (on) => `aria-pressed="${on}"`;
-  openSheet(`<h3>화면 설정</h3><p class="note" style="margin:0">이 기기에만 적용돼요. 누르면 바로 바뀌어요.</p><div class="look">
+  openSheet(`<h3>화면 설정</h3><p class="note" style="margin:0">누르면 바로 바뀌고, 내 계정에 저장돼 다른 기기에서도 똑같이 보여요.</p><div class="look">
     <h4>색상</h4><div class="sw">${THEMES.map(([k, n, c]) => `<button type="button" data-look="theme" data-v="${k}" style="--c:${c}" ${pr(L.theme === k)}><i></i>${n}</button>`).join('')}</div>
     <h4>화면 모드</h4><div class="seg">${[['system', '기기 설정'], ['light', '밝게'], ['dark', '어둡게']].map(([k, n]) => `<button type="button" data-look="mode" data-v="${k}" ${pr(L.mode === k)}>${n}</button>`).join('')}</div>
     <h4>글씨체</h4><div class="fontpick">${[['square', '네모', '프리텐다드'], ['round', '둥근', '나눔스퀘어라운드']].map(([k, n, f]) => `<button type="button" data-look="font" data-v="${k}" data-font="${k}" ${pr(L.font === k)}><b>${n} 가계부 123</b><small>${f}</small></button>`).join('')}</div>
@@ -1484,6 +1509,7 @@ async function afterLogin() {
   if (error) { S.view = 'error'; S.err = fail(error); render(); return; }
   S.profile = data;
   if (!data) { S.view = 'onboard'; render(); return; }
+  applyUi(data);
   await loadPeriod();
 }
 let lastUid = null;
