@@ -18,6 +18,29 @@ const CUSTOM_MAX = 10;
 const CURRENCIES = [['USD', '미국 달러', '$', 2], ['JPY', '일본 엔', '¥', 0], ['EUR', '유로', '€', 2], ['CNY', '중국 위안', '元', 2], ['AUD', '호주 달러', 'A$', 2],
   ['CAD', '캐나다 달러', 'C$', 2], ['GBP', '영국 파운드', '£', 2], ['HKD', '홍콩 달러', 'HK$', 2], ['TWD', '대만 달러', 'NT$', 0], ['VND', '베트남 동', '₫', 0]];
 const CUR = Object.fromEntries(CURRENCIES.map((c) => [c[0], c]));
+/** 항목 색: 직접 고른 색(기기별 저장) → 없으면 종류별 기본 색 */
+const PALETTE = ['#e5484d', '#f76b15', '#f5a524', '#e2c400', '#8bc34a', '#30a46c', '#12a594', '#00a2c7', '#3e63dd', '#6e56cf', '#ab4aba', '#e93d82', '#a18072', '#8b8d98', '#2b2d31'];
+let ICOL = {}; try { ICOL = JSON.parse(localStorage.getItem('payday-colors') || '{}'); } catch (e) { ICOL = {}; }
+function itemColor(x) {
+  const own = ICOL[x.kind + '|' + x.name]; if (own) return own;
+  const pal = COLORS[x.kind]; if (!pal) return 'var(--c-income)';
+  const i = S.items.filter((y) => y.kind === x.kind).findIndex((y) => y.id === x.id);
+  return pal[Math.max(0, i) % pal.length];
+}
+function setItemColor(x, c) {
+  const k = x.kind + '|' + x.name; if (c) ICOL[k] = c; else delete ICOL[k];
+  try { localStorage.setItem('payday-colors', JSON.stringify(ICOL)); } catch (e) { /* 저장 불가 */ }
+}
+function colorSheet(id) {
+  const x = itemOf(id); if (!x) return;
+  const cur = ICOL[x.kind + '|' + x.name] || '';
+  openSheet(`<h3>${esc(x.name)} 색상</h3><p class="note" style="margin:0">원형 그래프와 예산안 목록에 이 색으로 보여요. 이 기기에만 저장돼요.</p>
+    <div class="pal">${PALETTE.map((c) => `<button type="button" data-pc="${c}" style="--c:${c}" aria-pressed="${cur === c}" aria-label="${c}"></button>`).join('')}</div>
+    <button class="btn" type="button" id="pcdef" style="margin-top:16px"${cur ? '' : ' disabled'}>기본 색으로 되돌리기</button>`, (r) => {
+    r.querySelectorAll('[data-pc]').forEach((b) => { b.onclick = () => { setItemColor(x, b.dataset.pc); closeSheet(); render(); }; });
+    $('#pcdef', r).onclick = () => { setItemColor(x, ''); closeSheet(); render(); };
+  });
+}
 const COLORS = { fixed: ['#d9773f', '#e8955f', '#c2571a', '#f0b285', '#a8470f'], variable: ['#20a37f', '#3dbb94', '#0f8a6a', '#62cfaa', '#8adfc1', '#167358'], saving: ['#7a3fb3', '#9b67cf', '#5c2a8f', '#b893de'] };
 
 /* ---------- 유틸 ---------- */
@@ -374,10 +397,10 @@ function vSummary() {
   const out = fx + va + sv, left = inc - out;
   const segs = []; let acc = 0; const tot = out || 1;
   for (const k of ['fixed', 'variable', 'saving']) {
-    S.items.filter((x) => x.kind === k).forEach((x, i) => {
+    S.items.filter((x) => x.kind === k).forEach((x) => {
       const v = Number(x.amount) + Number(x.carry_in || 0); if (!v) return;
       const a = acc / tot * 360, b = (acc + v) / tot * 360; acc += v;
-      segs.push(`${COLORS[k][i % COLORS[k].length]} ${a}deg ${b}deg`);
+      segs.push(`${itemColor(x)} ${a}deg ${b}deg`);
     });
   }
   const bg = segs.length ? `conic-gradient(${segs.join(',')})` : 'var(--soft)';
@@ -410,7 +433,7 @@ function vBudget() {
     ${lock ? '<p class="lockmsg">🔒 끝난 기간의 예산안은 바꿀 수 없어요. 그때 세운 예산 기준으로 초과·여유가 기록돼요. 수입·지출 기록은 계속 고칠 수 있어요.</p>' : ''}
     <h2>${kind === 'income' ? '이번 기간 예상 수입' : `내 ${K.label} 예산`}<em>${won(sumKind(kind))}원</em></h2>
     <div class="list">${mine.length ? mine.map((x) => `<div class="it">
-        <span class="nm">${esc(x.name)}${tagsOn() && (x.account || !lock) ? (lock ? `<span class="tag">${esc(x.account)}</span>` : `<button type="button" class="tag${x.account ? '' : ' empty'}" data-tag="${esc(x.id)}" aria-label="${esc(x.name)} 통장 태그">${x.account ? esc(x.account) : '+ 통장'}</button>`) : ''}${Number(x.carry_in) > 0 ? `<small>${won(x.amount)} + 이월 ${won(x.carry_in)}</small>` : ''}${(() => { const pv = !lock && prevOf(x); return pv ? `<small class="prev">지난 ${x.kind === 'income' ? '예상' : '예산'} ${won(pv.b)}<br>${''}${x.kind === 'income' ? '받음' : x.kind === 'saving' ? '넣음' : '씀'} ${won(pv.u)}</small>` : ''; })()}</span>
+        <span class="nm">${x.kind !== 'income' ? `<button type="button" class="cdot" data-color="${esc(x.id)}" style="--c:${itemColor(x)}" aria-label="${esc(x.name)} 색상 바꾸기"></button>` : ''}${esc(x.name)}${tagsOn() && (x.account || !lock) ? (lock ? `<span class="tag">${esc(x.account)}</span>` : `<button type="button" class="tag${x.account ? '' : ' empty'}" data-tag="${esc(x.id)}" aria-label="${esc(x.name)} 통장 태그">${x.account ? esc(x.account) : '+ 통장'}</button>`) : ''}${Number(x.carry_in) > 0 ? `<small>${won(x.amount)} + 이월 ${won(x.carry_in)}</small>` : ''}${(() => { const pv = !lock && prevOf(x); return pv ? `<small class="prev">지난 ${x.kind === 'income' ? '예상' : '예산'} ${won(pv.b)}<br>${''}${x.kind === 'income' ? '받음' : x.kind === 'saving' ? '넣음' : '씀'} ${won(pv.u)}</small>` : ''; })()}</span>
         ${lock ? `<span class="num lockv">${won(x.amount)}</span><span></span>` : `<input class="f num" inputmode="numeric" data-money data-amt="${esc(x.id)}" value="${x.amount ? won(x.amount) : ''}" placeholder="${(() => { const pv = prevOf(x); return pv ? won(pv.b) : '0'; })()}" aria-label="${esc(x.name)} 금액">
         <button class="del" type="button" data-del="${esc(x.id)}" aria-label="${esc(x.name)} 삭제">×</button>`}</div>`).join('')
       : `<div class="empty">${lock ? '이 기간에는 예산안이 없었어요.' : '아래에서 항목을 눌러 추가하세요.'}</div>`}</div>
@@ -1449,6 +1472,7 @@ $('#app').addEventListener('click', (e) => {
   else if (b.id === 'addc') customSheet(S.btab === 'income' ? 'income' : S.ksub);
   else if (b.dataset.del) delItem(b.dataset.del);
   else if (b.dataset.tag) tagPick(b.dataset.tag);
+  else if (b.dataset.color) colorSheet(b.dataset.color);
   else if (b.id === 'gear') settingsSheet();
   else if (b.id === 'oaedit') assetsSheet();
   else if (b.id === 'hidpick') hiddenSheet();

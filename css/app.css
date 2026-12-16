@@ -273,3 +273,9 @@ nav.tabs{border-top-color:color-mix(in srgb,var(--ink) 7%,transparent)}
 .fontpick button[aria-pressed=true]{border-color:var(--acc)}
 .fontpick [data-font=square]{font-family:"Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
 .fontpick [data-font=round]{font-family:NanumSquareRound,-apple-system,"Apple SD Gothic Neo",sans-serif}
+/* 항목 색 */
+.cdot{display:inline-block;width:14px;height:14px;border-radius:50%;border:0;padding:0;margin:0 8px 0 0;background:var(--c);vertical-align:-1px;cursor:pointer;position:relative}
+.cdot::after{content:"";position:absolute;inset:-14px -8px}
+.pal{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:18px}
+.pal button{aspect-ratio:1;border-radius:50%;border:0;background:var(--c);box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
+.pal button[aria-pressed=true]{box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--c)}
