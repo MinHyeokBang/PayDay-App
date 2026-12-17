@@ -1317,7 +1317,7 @@ function saveUi() {
   if (!S.session || !S.profile) return;
   clearTimeout(uiTimer);
   uiTimer = setTimeout(async () => {
-    const ui = { ...getLook(), colors: ICOL };
+    const ui = { ...getLook(), colors: ICOL, ...(coachSeen() ? { coach: true } : {}) };
     const { data, error } = await sb.from('profiles').update({ ui }).eq('user_id', S.session.user.id).select().single();
     if (error) { if (!uiWarned && /ui|column|schema cache/i.test(error.message || '')) { uiWarned = true; toast('설정을 계정에 저장하려면 SQL(009_ui_prefs.sql)을 먼저 실행해 주세요'); } return; }
     S.profile = data;
@@ -1328,6 +1328,7 @@ function applyUi(p) {
   if (ui && (ui.theme || ui.mode || ui.font || ui.colors)) {
     const L = { theme: ui.theme || 'green', mode: ui.mode || 'system', font: ui.font || 'square' };
     Object.assign(document.documentElement.dataset, L); ICOL = { ...(ui.colors || {}) };
+    if (ui.coach) { try { localStorage.setItem(COACH_KEY, '1'); } catch (e) { /* 저장 불가 */ } }
     try { localStorage.setItem('payday-look', JSON.stringify(L)); localStorage.setItem('payday-colors', JSON.stringify(ICOL)); } catch (e) { /* 저장 불가 */ }
     syncThemeColor();
   } else if (p && 'ui' in p) {
@@ -1417,8 +1418,9 @@ function manualSheet(ci) {
 }
 /** 처음 실행 안내: 화면을 어둡게 하고 설정 버튼만 밝게 */
 const COACH_KEY = 'payday-coach-seen';
+function coachSeen() { try { return !!localStorage.getItem(COACH_KEY); } catch (e) { return true; } }
 function maybeCoach() {
-  try { if (localStorage.getItem(COACH_KEY)) return; } catch (e) { return; }
+  if (coachSeen() || (S.profile && S.profile.ui && S.profile.ui.coach)) return;
   setTimeout(() => {
     const g = document.getElementById('gear');
     if (!g || document.querySelector('.recap') || document.getElementById('sheet').classList.contains('open')) return;
@@ -1426,11 +1428,16 @@ function maybeCoach() {
     const el = document.createElement('div'); el.className = 'coach'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', '처음 사용 안내');
     el.innerHTML = `<button type="button" class="coach-hole" aria-label="설정 열기" style="left:${rc.left - pad}px;top:${rc.top - pad}px;width:${rc.width + pad * 2}px;height:${rc.height + pad * 2}px"></button>
       <div class="coach-tip" style="top:${rc.bottom + 18}px"><b>처음 오셨나요?</b><p>오른쪽 위 ⚙ 설정에서 <b>앱 설명서</b>를 읽어 보세요. 예산안 쓰는 법부터 이월, 자산 관리까지 정리돼 있어요.</p>
-        <div class="coach-btns"><button type="button" class="coach-skip">다음에 볼게요</button><button type="button" class="coach-go">설명서 보기</button></div></div>`;
-    const done = () => { try { localStorage.setItem(COACH_KEY, '1'); } catch (e) { /* 저장 불가 */ } el.remove(); };
+        <label class="coach-never"><input type="checkbox" id="coachnever"> 다시 보지 않기</label>
+        <div class="coach-btns"><button type="button" class="coach-skip">닫기</button><button type="button" class="coach-go">설명서 보기</button></div></div>`;
+    const done = (forever) => {
+      if (forever) { try { localStorage.setItem(COACH_KEY, '1'); } catch (e) { /* 저장 불가 */ } saveUi(); }
+      el.remove();
+    };
     el.addEventListener('click', (e) => {
-      if (e.target.closest('.coach-hole, .coach-go')) { done(); S.coachNext = true; settingsSheet(); }
-      else if (e.target.closest('.coach-skip')) done();
+      const never = el.querySelector('#coachnever').checked;
+      if (e.target.closest('.coach-hole, .coach-go')) { done(true); S.coachNext = true; settingsSheet(); }
+      else if (e.target.closest('.coach-skip') || !e.target.closest('.coach-tip')) done(never);
     });
     document.body.appendChild(el);
   }, 400);

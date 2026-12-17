@@ -285,3 +285,4 @@ nav.tabs{border-top-color:color-mix(in srgb,var(--ink) 7%,transparent)}
 .pc-hero span{font-size:13px;color:var(--mute)}.pc-hero b{font-size:30px;font-weight:800;color:var(--acc);letter-spacing:-.03em}.pc-hero small{font-size:12px;color:var(--mute)}
 .pc-list{margin-top:10px;padding:6px 14px}.pc-list .kv{padding:8px 0;font-size:14px}.pc-list .kv:first-child{font-weight:600}
 .chk{display:flex;align-items:center;gap:8px;margin:10px 0 0;font-size:14px;color:var(--mute)}.chk input{width:18px;height:18px;accent-color:var(--acc)}
+.coach-never{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:14px;color:var(--mute)}.coach-never input{width:18px;height:18px;accent-color:var(--acc)}
