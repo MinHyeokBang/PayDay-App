@@ -300,19 +300,68 @@ async function setAmount(id, v, quiet) {
   if (error) { it.amount = old; if (!quiet) render(); saveState('error'); toast(fail(error)); return; }
   if (n === saveN) saveState('saved');
 }
+/** 예산 항목 삭제: 기록이 있으면 먼저 물어보고(옮기기 / 기록까지 삭제 / 항목만 삭제), 없으면 바로 지우고 되돌리기 제공 */
 async function delItem(id) {
   if (budgetLocked()) { toast('끝난 기간의 예산안은 바꿀 수 없어요'); return; }
-  const i = S.items.findIndex((x) => x.id === id); if (i < 0) return;
-  const it = S.items[i];
-  const { error } = await sb.from('budget_items').delete().eq('id', id);
+  const it = itemOf(id); if (!it) return;
+  const recs = S.tx.filter((t) => t.item_id === id);
+  if (!recs.length) { await removeItem(it, []); return; }
+  const sum = recs.reduce((a, t) => a + Number(t.amount), 0);
+  const targets = moveTargets(it.kind === 'income' ? 'income' : 'spend', id, recs.some((t) => t.type === 'withdraw'));
+  openSheet(`<h3>'${esc(it.name)}' 항목을 지울까요?</h3>
+    <p class="note" style="margin:0">이번 기간에 이 항목으로 적은 기록이 <b style="color:var(--ink)">${recs.length}건 (${won(sum)}원)</b> 있어요. 기록을 어떻게 할지 골라 주세요.</p>
+    ${targets.length ? `<h4 class="dh">기록을 다른 항목으로 옮기고 지우기</h4>
+    <div class="mvrow"><select class="f" id="dmv">${targets.map((x) => `<option value="${esc(x.id)}">${esc(x.name)} · ${KINDS[x.kind].label}</option>`).join('')}</select><button class="btn pri" type="button" id="dmvgo">옮기고 지우기</button></div>` : ''}
+    <button class="btn" type="button" id="dkeep" style="margin-top:12px">항목만 지우기 (기록은 '분류 없음'으로 남기기)</button>
+    <button class="btn danger" type="button" id="dall" style="margin-top:8px">기록 ${recs.length}건까지 모두 지우기</button>
+    <button class="btn" type="button" id="dno" style="margin-top:8px;background:none">취소</button>`, (r) => {
+    $('#dno', r).onclick = closeSheet;
+    const mv = $('#dmvgo', r); if (mv) mv.onclick = async () => {
+      const to = $('#dmv', r).value; mv.disabled = true;
+      const ids = recs.map((t) => t.id);
+      const { error } = await sb.from('transactions').update({ item_id: to }).in('id', ids);
+      if (error) { mv.disabled = false; toast(fail(error)); return; }
+      recs.forEach((t) => { t.item_id = to; }); closeSheet();
+      await removeItem(it, [], `'${it.name}' 삭제 · 기록 ${recs.length}건 → '${itemOf(to).name}'`);
+    };
+    $('#dkeep', r).onclick = async () => { closeSheet(); await removeItem(it, recs.map((t) => t.id)); };
+    $('#dall', r).onclick = async (e) => {
+      const b = e.currentTarget;
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '정말 지울까요? 한 번 더 누르면 지워져요'; return; }
+      b.disabled = true;
+      const ids = recs.map((t) => t.id);
+      const { error } = await sb.from('transactions').delete().in('id', ids);
+      if (error) { b.disabled = false; toast(fail(error)); return; }
+      S.tx = S.tx.filter((t) => !ids.includes(t.id)); closeSheet();
+      await removeItem(it, [], `'${it.name}'과 기록 ${ids.length}건 삭제`, true);
+    };
+  });
+}
+/** 기록을 옮길 수 있는 항목: 수입 기록 → 수입 항목, 지출·저축 기록 → 지출·저축 항목(꺼내기 기록이 있으면 저축 항목만) */
+function moveTargets(group, exceptId, needSaving) {
+  const own = exceptId ? (itemOf(exceptId) || {}).kind : null, ORD = { variable: 1, fixed: 2, saving: 3, income: 0 };
+  return S.items.filter((x) => x.id !== exceptId && (group === 'income' ? x.kind === 'income' : x.kind !== 'income') && (!needSaving || x.kind === 'saving'))
+    .sort((a, b) => (a.kind === own ? -1 : 0) - (b.kind === own ? -1 : 0) || ORD[a.kind] - ORD[b.kind]);
+}
+async function removeItem(it, keptIds, msg, noUndo) {
+  const i = S.items.findIndex((x) => x.id === it.id); if (i < 0) return;
+  const { error } = await sb.from('budget_items').delete().eq('id', it.id);
   if (error) { toast(fail(error)); return; }
-  S.items.splice(i, 1); render();
-  toast(`${it.name} 항목을 지웠어요`, async () => {
+  S.items.splice(i, 1);
+  keptIds.forEach((tid) => { const t = S.tx.find((x) => x.id === tid); if (t) t.item_id = null; });
+  render();
+  const undo = async () => {
     const { id: _id, created_at, ...rest } = it;
     const { data, error: e2 } = await sb.from('budget_items').insert({ id: _id, ...rest }).select().single();
     if (e2) { toast(fail(e2)); return; }
-    S.items.splice(i, 0, data); render();
-  });
+    S.items.splice(Math.min(i, S.items.length), 0, data);
+    if (keptIds.length) {
+      const { error: e3 } = await sb.from('transactions').update({ item_id: _id }).in('id', keptIds);
+      if (!e3) keptIds.forEach((tid) => { const t = S.tx.find((x) => x.id === tid); if (t) t.item_id = _id; });
+    }
+    render();
+  };
+  toast(msg || (keptIds.length ? `'${it.name}' 삭제 · 기록은 현황 '분류 없는 기록'에` : `'${it.name}' 항목을 지웠어요`), noUndo ? null : undo);
 }
 
 /* ---------- 메인 화면 ---------- */
@@ -506,7 +555,7 @@ const isSave = (t) => { const it = itemOf(t.item_id); return !!it && it.kind ===
 function txRow(t) {
   const it = itemOf(t.item_id), d = parseYmd(t.date), sv = isSave(t);
   return `<button class="tx" type="button" data-tx="${esc(t.id)}">
-    <span class="nm">${esc(it ? it.name : '삭제된 항목')}<small>${S.tab === 'income' ? `${d.getMonth() + 1}/${d.getDate()} · ` : ''}${esc(t.memo || (it ? KINDS[it.kind].label : ''))}</small>${t.currency ? `<small class="fx">${esc(fxText(t))}</small>` : ''}</span>
+    <span class="nm">${esc(it ? it.name : '분류 없음')}<small>${S.tab === 'income' ? `${d.getMonth() + 1}/${d.getDate()} · ` : ''}${esc(t.memo || (it ? KINDS[it.kind].label : ''))}</small>${t.currency ? `<small class="fx">${esc(fxText(t))}</small>` : ''}</span>
     <span class="num${t.type === 'withdraw' ? ' wd' : sv ? ' sv' : ''}">${t.type === 'income' ? '+' : t.type === 'withdraw' ? '꺼냄 ↙ ' : sv ? '↗ ' : '−'}${won(t.amount)}</span></button>`;
 }
 
@@ -581,8 +630,43 @@ function vStatus() {
     <div class="lbl">${won(U)} / ${won(B)}원 ${tl ? `<em class="pill t-${tc}">${tl}</em>` : ''}${dl ? ` · ${dl}일 남음, 하루 약 ${won(Math.max(0, left) / dl)}원` : ''}</div>
     <div class="bar"><i class="t-${tc}" style="width:${B ? Math.min(100, U / B * 100) : 0}%"></i></div></section>
     <div class="legend"><span><i class="t-ok"></i>여유 ~60%</span><span><i class="t-warn"></i>주의 60~80%</span><span><i class="t-risk"></i>위험 80~100%</span><span><i class="t-over"></i>초과 100%~</span></div>
-    ${grp('fixed')}${grp('variable')}${grp('saving')}
+    ${grp('fixed')}${grp('variable')}${grp('saving')}${orphanBlock()}
     <p class="note">저축/투자는 목표 대비 납입률이에요.</p>`;
+}
+
+/** 분류 없는 기록: 예산 항목이 지워져 연결이 끊긴 기록 */
+const orphans = () => S.tx.filter((t) => !t.item_id || !itemOf(t.item_id));
+function orphanBlock() {
+  const o = orphans(); if (!o.length) return '';
+  const sum = o.filter((t) => t.type === 'expense').reduce((a, t) => a + Number(t.amount), 0);
+  return `<h2>분류 없는 기록<em>${o.length}건</em></h2><div class="list"><button type="button" class="st sb orph" data-orphans="1">
+    <span class="nm">지운 예산 항목의 기록${sum ? `<small>지출 ${won(sum)}원 · 현황 합계에는 빠져 있어요</small>` : ''}</span><span class="cnt">정리하기 ›</span></button></div>`;
+}
+function orphanSheet() {
+  const o = orphans().sort((a, b) => (a.date < b.date ? 1 : -1));
+  if (!o.length) { closeSheet(); render(); return; }
+  const inc = o.filter((t) => t.type === 'income'), spend = o.filter((t) => t.type !== 'income');
+  const pick = (grp, list, key) => {
+    if (!list.length) return '';
+    const tg = moveTargets(grp, null, list.some((t) => t.type === 'withdraw'));
+    return `<div class="mvrow" style="margin-top:10px"><select class="f" id="om${key}" aria-label="옮길 항목">${tg.length ? tg.map((x) => `<option value="${esc(x.id)}">${esc(x.name)} · ${KINDS[x.kind].label}</option>`).join('') : '<option value="">옮길 항목이 없어요</option>'}</select>
+      <button class="btn pri" type="button" data-omv="${key}" ${tg.length ? '' : 'disabled'}>${grp === 'income' ? '수입' : '지출·저축'} ${list.length}건 옮기기</button></div>`;
+  };
+  openSheet(`<h3>분류 없는 기록 ${o.length}건</h3>
+    <p class="note" style="margin:0">예산 항목을 지울 때 남겨 둔 기록이에요. 한꺼번에 다른 항목으로 옮기거나, 하나씩 눌러 고치거나 지울 수 있어요.</p>
+    ${pick('spend', spend, 's')}${pick('income', inc, 'i')}
+    <h2>${o.length}건</h2><div class="list">${o.map(txRow).join('')}</div>`, (r) => {
+    r.querySelectorAll('[data-tx]').forEach((b) => { b.onclick = () => { const t = S.tx.find((x) => x.id === b.dataset.tx); if (t) { closeSheet(); setTimeout(() => txSheet({ type: t.type, tx: t }), 250); } }; });
+    r.querySelectorAll('[data-omv]').forEach((b) => { b.onclick = async () => {
+      const key = b.dataset.omv, to = $('#om' + key, r).value, list = key === 'i' ? inc : spend;
+      if (!to) return; b.disabled = true;
+      const ids = list.map((t) => t.id);
+      const { error } = await sb.from('transactions').update({ item_id: to }).in('id', ids);
+      if (error) { b.disabled = false; toast(fail(error)); return; }
+      list.forEach((t) => { t.item_id = to; }); toast(`기록 ${ids.length}건을 '${itemOf(to).name}'(으)로 옮겼어요`);
+      render(); orphanSheet();
+    }; });
+  });
 }
 
 /** 항목별 사용 내역: 현황에서 항목을 누르면 이번 기간 기록을 날짜순으로 */
@@ -1559,6 +1643,7 @@ $('#app').addEventListener('click', (e) => {
   else if (b.dataset.del) delItem(b.dataset.del);
   else if (b.dataset.tag) tagPick(b.dataset.tag);
   else if (b.dataset.color) colorSheet(b.dataset.color);
+  else if (b.dataset.orphans) orphanSheet();
   else if (b.id === 'gear') settingsSheet();
   else if (b.id === 'oaedit') assetsSheet();
   else if (b.id === 'hidpick') hiddenSheet();
